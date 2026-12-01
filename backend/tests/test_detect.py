@@ -2,9 +2,18 @@ import cv2
 import numpy as np
 import pytest
 
-from app.detect import CROP_SIZE, BadImage, card_sized_rectangles, check_card_size, find_cards
+from app.detect import (
+    CROP_SIZE,
+    BadImage,
+    Straightened,
+    card_sized_rectangles,
+    check_card_size,
+    find_cards,
+    reading_order,
+    straightened_rectangles,
+)
 
-from .photos import blank_photo, deck_photo, single_card_photo, stack_photo
+from .photos import blank_photo, deck_photo, single_card_photo, slanted_stacks_photo, stack_photo
 
 
 def test_finds_every_card_in_reading_order():
@@ -198,3 +207,39 @@ def test_size_check_keeps_outlines_of_the_right_size():
     found = [box(x, y, 150, 210) for x, y in tops[:2]]
     kept, seeds = check_card_size(gray, found)
     assert kept is found and seeds == []
+
+
+def gray_of(photo: bytes) -> np.ndarray:
+    img = cv2.imdecode(np.frombuffer(photo, np.uint8), cv2.IMREAD_COLOR)
+    return cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+
+
+def test_straightening_stands_slanted_cards_upright():
+    """In a photo taken at a slant the cards' sides lean and the back row looks smaller; straightened, they don't."""
+    photo, _, fronts = slanted_stacks_photo()
+    view = Straightened(gray_of(photo))
+    boxes = [cv2.perspectiveTransform(f.reshape(-1, 1, 2).astype(np.float64), view.matrix).reshape(-1, 2) for f in fronts]
+    for b in boxes:
+        assert b[0][0] == pytest.approx(b[3][0], abs=2) and b[1][0] == pytest.approx(b[2][0], abs=2)  # sides upright
+        assert b[0][1] == pytest.approx(b[1][1], abs=2) and b[3][1] == pytest.approx(b[2][1], abs=2)  # top and bottom level
+    sizes = np.array([b.max(axis=0) - b.min(axis=0) for b in boxes])
+    assert sizes.max(axis=0) / sizes.min(axis=0) == pytest.approx((1, 1), abs=0.03)  # all one size
+
+
+def test_straightening_leaves_a_straight_on_photo_alone():
+    view = Straightened(gray_of(deck_photo(8)))
+    corners = np.float64([[0, 0], [900, 0], [900, 1200], [0, 1200]]).reshape(-1, 1, 2)
+    assert np.abs(cv2.perspectiveTransform(corners, view.matrix).reshape(-1, 2) - corners.reshape(-1, 2)).max() <= 3
+
+
+def test_rectangles_alone_find_the_front_cards_in_a_slanted_photo():
+    """No sizes from outlines needed: the card size is guessed, on the photo straightened."""
+    photo, _, fronts = slanted_stacks_photo()
+    boxes = reading_order(straightened_rectangles(gray_of(photo)))
+    assert len(boxes) == len(fronts)
+    for box, front in zip(boxes, fronts):
+        assert np.abs(box - front).max() <= 10
+
+
+def test_rectangles_alone_make_up_no_cards_on_a_plain_photo():
+    assert straightened_rectangles(gray_of(blank_photo())) == []

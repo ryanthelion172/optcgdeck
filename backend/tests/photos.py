@@ -62,3 +62,32 @@ def stack_photo(offset=(-14, -14), stacks: int = 3, per_stack: int = 4, size=(90
             img[y : y + ch, x : x + cw] = card
         fronts.append((fx, fy))
     return cv2.imencode(".jpg", img)[1].tobytes(), fronts
+
+
+def slanted_stacks_photo() -> tuple[bytes, np.ndarray, list[np.ndarray]]:
+    """Two rows of fanned stacks with busy faces on a noisy mat, photographed at a slant.
+
+    The far (top) edge of the table looks narrower, so the cards' sides lean and the
+    back row looks smaller. Returns the JPEG, the slant (a perspective matrix from the
+    table to the photo) and each front card's corners in the photo.
+    """
+    h, w = 1000, 1600
+    rng = np.random.default_rng(1)
+    noise = cv2.GaussianBlur((rng.random((h, w)) * 255).astype(np.uint8), (5, 5), 0)
+    img = np.stack([noise, noise // 2 + 60, 255 - noise], axis=2)
+    cw, ch = 180, 250
+    fronts = []
+    for row in range(2):
+        for s in range(4):
+            fx, fy = 200 + s * 330, 120 + row * 400
+            for k in range(3, -1, -1):  # back card first, front card last
+                card = cv2.GaussianBlur((rng.random((ch, cw, 3)) * 255).astype(np.uint8), (3, 3), 0)  # busy art
+                card[:10] = card[-10:] = card[:, :10] = card[:, -10:] = (180, 200, 90)  # sleeve
+                img[fy : fy + ch, fx - k * 28 : fx - k * 28 + cw] = card
+            fronts.append(np.float32([[fx, fy], [fx + cw, fy], [fx + cw, fy + ch], [fx, fy + ch]]))
+    slant = cv2.getPerspectiveTransform(
+        np.float32([[0, 0], [w, 0], [w, h], [0, h]]), np.float32([[180, 60], [w - 180, 60], [w, h], [0, h]])
+    )
+    img = cv2.warpPerspective(img, slant, (w, h), borderValue=(40, 40, 40))
+    in_photo = [cv2.perspectiveTransform(f.reshape(-1, 1, 2), slant).reshape(-1, 2) for f in fronts]
+    return cv2.imencode(".jpg", img)[1].tobytes(), slant, in_photo
