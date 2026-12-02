@@ -92,10 +92,12 @@ def find_outlines(img: np.ndarray, single: bool = False) -> list[np.ndarray]:
         best = best + card_sized_rectangles(blur, best, seeds)
         # Fanned stacks whose cards touch, on a busy mat, in a photo taken at a slant, can
         # leave too few outlines (or the wrong ones) for the above. The rectangles alone,
-        # on the photo straightened, then find more.
-        on_their_own = straightened_rectangles(blur)
-        if len(on_their_own) > len(best):
-            best = on_their_own
+        # on the photo straightened, then find more. That takes about a second, so it is
+        # only tried when few cards were found; most photos don't need it.
+        if len(best) < STRAIGHTEN_BELOW:
+            on_their_own = straightened_rectangles(blur)
+            if len(on_their_own) > len(best):
+                best = on_their_own
     return reading_order([box / scale for box in best])[:MAX_CARDS]
 
 
@@ -239,8 +241,10 @@ def separate_rectangles(candidates: list[tuple[float, tuple[int, int, int, int]]
 SIZE_STEP = 1.05  # card heights tried go up by this much at a time
 SIZE_RANGE = (0.06, 0.95)  # smallest and largest card height tried, as a share of the photo's shorter side
 SIZE_POOL = 0.1  # each height tried also takes in rectangles up to this much smaller or larger
-WRONG_SIZE = 1.6  # the outlines' cards are this many times smaller or larger than the rectangles'...
-MORE_COVERED = 2.0  # ...and the rectangles cover this many times more of the photo: the outlines are wrong
+# The outlines are wrong when their cards are WRONG_SIZE times smaller or larger than the rectangles',
+# and the rectangles cover MORE_COVERED times more of the photo.
+WRONG_SIZE = 1.6
+MORE_COVERED = 2.0
 MIN_SEEDS = 3
 SIZE_CHECK_SIZE = 1200  # photos bigger than this (at DETECT_SIZE, so most) are checked at half size
 SAME_SIZE = 0.12  # an outline this close to the rectangles' size, across and down, is kept
@@ -318,6 +322,7 @@ STRAIGHT_RUN = 15  # pixels (at DETECT_SIZE): an edge must run straight this far
 GUESS_WIDTHS = (0.03, 0.3, 1.07)
 GUESS_RATIOS = (1.1, 1.25, 1.4, 1.55)
 MIN_GUESSED = 3  # cards a size must find before it is believed
+STRAIGHTEN_BELOW = 10  # the search is only tried when fewer cards than this were found the usual way
 
 
 def straightened_rectangles(gray: np.ndarray) -> list[np.ndarray]:
