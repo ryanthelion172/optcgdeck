@@ -105,6 +105,7 @@ def find_outlines(img: np.ndarray, single: bool = False) -> list[np.ndarray]:
 SEARCH_SCALES = (0.9, 0.95, 1.0, 1.05, 1.1)  # card sizes tried, relative to the cards already found
 SEED_SCALES = (0.88, 0.92, 0.96, 1.0, 1.04, 1.08, 1.12)  # widths and heights tried, relative to seeds
 SIDE_EDGE = 5  # pixels (at DETECT_SIZE): how far an edge may be off a rectangle's side and still back it
+STRAIGHT_RUN = 15  # pixels (at DETECT_SIZE): an edge must run straight this far to count as a card's side
 MIN_SIDE = 0.5  # share of every side that must lie on an edge
 MIN_SIDES = 0.7  # share of all four sides, together, that must lie on edges
 MAX_INNER_LINE = 0.85  # an edge running this much of a card's height inside it is another card's side
@@ -152,12 +153,28 @@ def card_sized_rectangles(gray: np.ndarray, found: list[np.ndarray], seeds: list
         )
 
     taken = [cv2.boundingRect(b.astype(np.float32)) for b in found]
-    candidates.sort(reverse=True)
-    added: list[np.ndarray] = []
-    while True:  # each card added can bring its neighbours within reach
-        # The deck lies together, so a card is at most about a card away from the cards found;
-        # further out are the photo's other things (a screenshot's buttons and logos).
-        corners = np.concatenate(list(found) + list(seeds) + added)
+    return [box_of(r) for r in grow_deck(candidates, taken, list(found) + list(seeds), width, height)]
+
+
+def grow_deck(
+    candidates: list[tuple[float, tuple[int, int, int, int]]],
+    taken: list[tuple[int, int, int, int]],
+    deck: list[np.ndarray],
+    width: float,
+    height: float,
+) -> list[tuple[int, int, int, int]]:
+    """The candidates (score, rect) added to the deck, best first, skipping any overlapping a rect taken.
+
+    The deck lies together, so a card is at most about a card (`width` x `height`)
+    away from the deck's boxes; further out are the photo's other things (a
+    screenshot's buttons and logos). Each card added can bring its neighbours
+    within reach, so this repeats until nothing more is added.
+    """
+    taken = list(taken)
+    added: list[tuple[int, int, int, int]] = []
+    candidates = sorted(candidates, reverse=True)
+    while True:
+        corners = np.concatenate(list(deck) + [box_of(r) for r in added])
         (left, top), (right, bottom) = corners.min(axis=0) - (width, height), corners.max(axis=0) + (width, height)
         before = len(added)
         for _, (x, y, cw, ch) in candidates:
@@ -166,9 +183,15 @@ def card_sized_rectangles(gray: np.ndarray, found: list[np.ndarray], seeds: list
             if any(overlap_share((x, y, cw, ch), t) > OVERLAP for t in taken):
                 continue
             taken.append((x, y, cw, ch))
-            added.append(np.array([[x, y], [x + cw, y], [x + cw, y + ch], [x, y + ch]], dtype=np.float32))
+            added.append((x, y, cw, ch))
         if len(added) == before:
             return added
+
+
+def box_of(rect: tuple[int, int, int, int]) -> np.ndarray:
+    """The four corners of an (x, y, w, h) rectangle."""
+    x, y, w, h = rect
+    return np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], dtype=np.float32)
 
 
 def card_size(boxes: list[np.ndarray]) -> tuple[float, float]:
@@ -177,14 +200,27 @@ def card_size(boxes: list[np.ndarray]) -> tuple[float, float]:
     return float(np.median([s[0] for s in sides])), float(np.median([s[1] for s in sides]))
 
 
-def side_edges(gray: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def side_edges(gray: np.ndarray, valid: np.ndarray | None = None, straight: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """The photo's edges split into those running up and down and those running across,
-    each widened by SIDE_EDGE so a rectangle's side a little off still lands on them."""
+    each widened by SIDE_EDGE so a rectangle's side a little off still lands on them.
+
+    Only edges inside `valid` count, when given. With `straight`, only edges
+    running straight for STRAIGHT_RUN pixels do: the busy art on a card's face
+    and a playmat's pattern leave mostly short, curved bits of edge, while a
+    card's sides are long straight lines.
+    """
     edges = cv2.Canny(gray, 30, 100) > 0
+    if valid is not None:
+        edges &= valid
     gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0)
     gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1)
     vertical = (edges & (np.abs(gx) > np.abs(gy))).astype(np.uint8)
     horizontal = (edges & (np.abs(gy) >= np.abs(gx))).astype(np.uint8)
+    if straight:
+        # A line a little off straight steps sideways a pixel now and then; thicken it so the run holds.
+        run = np.ones((STRAIGHT_RUN, 1), np.uint8)
+        vertical = cv2.morphologyEx(cv2.dilate(vertical, np.ones((1, 3), np.uint8)), cv2.MORPH_OPEN, run)
+        horizontal = cv2.morphologyEx(cv2.dilate(horizontal, np.ones((3, 1), np.uint8)), cv2.MORPH_OPEN, run.T)
     vertical = cv2.dilate(vertical, np.ones((1, SIDE_EDGE), np.uint8)).astype(np.float32)
     horizontal = cv2.dilate(horizontal, np.ones((SIDE_EDGE, 1), np.uint8)).astype(np.float32)
     return vertical, horizontal
@@ -312,11 +348,10 @@ def check_card_size(
         rect = cv2.boundingRect(box.astype(np.float32))
         if not any(overlap_share(rect, cv2.boundingRect(k.astype(np.float32))) > OVERLAP for k in kept):
             kept.append(box)
-    return kept, [np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], dtype=np.float32) for x, y, w, h in seeds]
+    return kept, [box_of(r) for r in seeds]
 
 
 # The search on a straightened photo (see straightened_rectangles).
-STRAIGHT_RUN = 15  # pixels (at DETECT_SIZE): an edge must run straight this far to count as a card's side
 # Card sizes tried: widths as shares of the photo's longest side (smallest, largest, step), and
 # heights as multiples of the width, as a photo taken at a slant squashes cards from top to bottom.
 GUESS_WIDTHS = (0.03, 0.3, 1.07)
@@ -340,7 +375,7 @@ def straightened_rectangles(gray: np.ndarray) -> list[np.ndarray]:
     grows from those cards as card_sized_rectangles does.
     """
     view = Straightened(gray)
-    vertical, horizontal = straight_side_edges(view.gray, view.valid)
+    vertical, horizontal = side_edges(view.gray, view.valid, straight=True)
     guess = guess_card_size(vertical, horizontal)
     if guess is None:
         return []
@@ -349,45 +384,9 @@ def straightened_rectangles(gray: np.ndarray) -> list[np.ndarray]:
     for size in SEARCH_SCALES:
         candidates += rectangles(vertical, horizontal, round(width * size), round(height * size))
     # The deck is where the best rectangles of the guessed size are.
-    taken = separate_rectangles([c for c in candidates if c[1][2:] == (round(width), round(height))])
-    candidates.sort(reverse=True)
-    while True:  # each card added can bring its neighbours within reach
-        corners = np.concatenate([box_of(r) for r in taken])
-        (left, top), (right, bottom) = corners.min(axis=0) - (width, height), corners.max(axis=0) + (width, height)
-        before = len(taken)
-        for _, (x, y, cw, ch) in candidates:
-            if not (left <= x + cw / 2 <= right and top <= y + ch / 2 <= bottom):
-                continue
-            if any(overlap_share((x, y, cw, ch), t) > OVERLAP for t in taken):
-                continue
-            taken.append((x, y, cw, ch))
-        if len(taken) == before:
-            return [view.to_photo(box_of(r)) for r in taken]
-
-
-def box_of(rect: tuple[int, int, int, int]) -> np.ndarray:
-    x, y, w, h = rect
-    return np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], dtype=np.float32)
-
-
-def straight_side_edges(gray: np.ndarray, valid: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Like side_edges, but only edges that run straight for STRAIGHT_RUN pixels, inside `valid`.
-
-    The busy art on a card's face and a playmat's pattern leave mostly short,
-    curved bits of edge; a card's sides are long straight lines.
-    """
-    edges = (cv2.Canny(gray, 30, 100) > 0) & valid
-    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0)
-    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1)
-    vertical = (edges & (np.abs(gx) > np.abs(gy))).astype(np.uint8)
-    horizontal = (edges & (np.abs(gy) >= np.abs(gx))).astype(np.uint8)
-    # A line a little off straight steps sideways a pixel now and then; thicken it so the run holds.
-    run = np.ones((STRAIGHT_RUN, 1), np.uint8)
-    vertical = cv2.morphologyEx(cv2.dilate(vertical, np.ones((1, 3), np.uint8)), cv2.MORPH_OPEN, run)
-    horizontal = cv2.morphologyEx(cv2.dilate(horizontal, np.ones((3, 1), np.uint8)), cv2.MORPH_OPEN, run.T)
-    vertical = cv2.dilate(vertical, np.ones((1, SIDE_EDGE), np.uint8)).astype(np.float32)
-    horizontal = cv2.dilate(horizontal, np.ones((SIDE_EDGE, 1), np.uint8)).astype(np.float32)
-    return vertical, horizontal
+    start = separate_rectangles([c for c in candidates if c[1][2:] == (round(width), round(height))])
+    rects = start + grow_deck(candidates, start, [box_of(r) for r in start], width, height)
+    return [view.to_photo(box_of(r)) for r in rects]
 
 
 def guess_card_size(vertical: np.ndarray, horizontal: np.ndarray) -> tuple[float, float] | None:
