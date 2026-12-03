@@ -11,12 +11,12 @@ interface Props {
 }
 
 export function DecklistModal({ deck, lookup, onImport, onClose }: Props) {
-  const [text, setText] = useState(() => exportDecklist(deck))
+  const [text, setText] = useState(() => exportDecklist(deck, lookup))
   const [note, setNote] = useState('')
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(exportDecklist(deck))
+      await navigator.clipboard.writeText(exportDecklist(deck, lookup))
       setNote('Copied to clipboard.')
     } catch {
       setNote('Could not copy. Select the text and copy it manually.')
@@ -40,8 +40,8 @@ export function DecklistModal({ deck, lookup, onImport, onClose }: Props) {
   return (
     <Modal title="Decklist" onClose={onClose}>
       <p className="mb-2 text-sm text-slate-400">
-        Copy this list to share it, or paste a list (one card per line, like <code>4xOP01-016</code>) and import it to
-        replace this deck.
+        Copy this list to share it, or paste a list (one card per line, like <code>4xOP01-016 Nami</code>; the name is
+        optional) and import it to replace this deck.
       </p>
       <textarea
         value={text}

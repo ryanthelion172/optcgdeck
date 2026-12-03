@@ -97,6 +97,20 @@ describe('decklist text', () => {
     expect(parsed.skipped).toEqual([])
   })
 
+  it('adds card names after the numbers, and still round-trips', () => {
+    // Names that could trip the parser: another card's number, and a trailing "x2".
+    const named = (id: string) => db[id] && { ...db[id], name: id === leader.id ? 'Luffy (OP01-011)' : 'Nami x2' }
+    const deck = legalDeck()
+    const text = exportDecklist(deck, named)
+    const first = Object.keys(deck.cards).sort()[0]
+    expect(text.split('\n')[0]).toBe(`1x${deck.leaderId} Luffy (OP01-011)`)
+    expect(text).toContain(`${deck.cards[first]}x${first} Nami x2`)
+    const parsed = parseDecklist(text, named)
+    expect(parsed.leaderId).toBe(deck.leaderId)
+    expect(parsed.cards).toEqual(deck.cards)
+    expect(parsed.skipped).toEqual([])
+  })
+
   it('understands other common formats and skips junk', () => {
     const text = '4 OP01-010\nop01-011 x3\n2 Some Name (OP01-012)\nhello\n1xZZ99-999'
     const parsed = parseDecklist(text, lookup)

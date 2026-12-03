@@ -90,6 +90,14 @@ def find_outlines(img: np.ndarray, single: bool = False) -> list[np.ndarray]:
     if not single:
         best, seeds = check_card_size(blur, best, every)
         best = best + card_sized_rectangles(blur, best, seeds)
+        # Fanned stacks whose cards touch, on a busy mat, in a photo taken at a slant, can
+        # leave too few outlines (or the wrong ones) for the above. The rectangles alone,
+        # on the photo straightened, then find more. That takes about a second, so it is
+        # only tried when few cards were found; most photos don't need it.
+        if len(best) < STRAIGHTEN_BELOW:
+            on_their_own = straightened_rectangles(blur)
+            if len(on_their_own) > len(best):
+                best = on_their_own
     return reading_order([box / scale for box in best])[:MAX_CARDS]
 
 
@@ -97,6 +105,7 @@ def find_outlines(img: np.ndarray, single: bool = False) -> list[np.ndarray]:
 SEARCH_SCALES = (0.9, 0.95, 1.0, 1.05, 1.1)  # card sizes tried, relative to the cards already found
 SEED_SCALES = (0.88, 0.92, 0.96, 1.0, 1.04, 1.08, 1.12)  # widths and heights tried, relative to seeds
 SIDE_EDGE = 5  # pixels (at DETECT_SIZE): how far an edge may be off a rectangle's side and still back it
+STRAIGHT_RUN = 15  # pixels (at DETECT_SIZE): an edge must run straight this far to count as a card's side
 MIN_SIDE = 0.5  # share of every side that must lie on an edge
 MIN_SIDES = 0.7  # share of all four sides, together, that must lie on edges
 MAX_INNER_LINE = 0.85  # an edge running this much of a card's height inside it is another card's side
@@ -144,12 +153,28 @@ def card_sized_rectangles(gray: np.ndarray, found: list[np.ndarray], seeds: list
         )
 
     taken = [cv2.boundingRect(b.astype(np.float32)) for b in found]
-    candidates.sort(reverse=True)
-    added: list[np.ndarray] = []
-    while True:  # each card added can bring its neighbours within reach
-        # The deck lies together, so a card is at most about a card away from the cards found;
-        # further out are the photo's other things (a screenshot's buttons and logos).
-        corners = np.concatenate(list(found) + list(seeds) + added)
+    return [box_of(r) for r in grow_deck(candidates, taken, list(found) + list(seeds), width, height)]
+
+
+def grow_deck(
+    candidates: list[tuple[float, tuple[int, int, int, int]]],
+    taken: list[tuple[int, int, int, int]],
+    deck: list[np.ndarray],
+    width: float,
+    height: float,
+) -> list[tuple[int, int, int, int]]:
+    """The candidates (score, rect) added to the deck, best first, skipping any overlapping a rect taken.
+
+    The deck lies together, so a card is at most about a card (`width` x `height`)
+    away from the deck's boxes; further out are the photo's other things (a
+    screenshot's buttons and logos). Each card added can bring its neighbours
+    within reach, so this repeats until nothing more is added.
+    """
+    taken = list(taken)
+    added: list[tuple[int, int, int, int]] = []
+    candidates = sorted(candidates, reverse=True)
+    while True:
+        corners = np.concatenate(list(deck) + [box_of(r) for r in added])
         (left, top), (right, bottom) = corners.min(axis=0) - (width, height), corners.max(axis=0) + (width, height)
         before = len(added)
         for _, (x, y, cw, ch) in candidates:
@@ -158,9 +183,15 @@ def card_sized_rectangles(gray: np.ndarray, found: list[np.ndarray], seeds: list
             if any(overlap_share((x, y, cw, ch), t) > OVERLAP for t in taken):
                 continue
             taken.append((x, y, cw, ch))
-            added.append(np.array([[x, y], [x + cw, y], [x + cw, y + ch], [x, y + ch]], dtype=np.float32))
+            added.append((x, y, cw, ch))
         if len(added) == before:
             return added
+
+
+def box_of(rect: tuple[int, int, int, int]) -> np.ndarray:
+    """The four corners of an (x, y, w, h) rectangle."""
+    x, y, w, h = rect
+    return np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], dtype=np.float32)
 
 
 def card_size(boxes: list[np.ndarray]) -> tuple[float, float]:
@@ -169,14 +200,27 @@ def card_size(boxes: list[np.ndarray]) -> tuple[float, float]:
     return float(np.median([s[0] for s in sides])), float(np.median([s[1] for s in sides]))
 
 
-def side_edges(gray: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def side_edges(gray: np.ndarray, valid: np.ndarray | None = None, straight: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """The photo's edges split into those running up and down and those running across,
-    each widened by SIDE_EDGE so a rectangle's side a little off still lands on them."""
+    each widened by SIDE_EDGE so a rectangle's side a little off still lands on them.
+
+    Only edges inside `valid` count, when given. With `straight`, only edges
+    running straight for STRAIGHT_RUN pixels do: the busy art on a card's face
+    and a playmat's pattern leave mostly short, curved bits of edge, while a
+    card's sides are long straight lines.
+    """
     edges = cv2.Canny(gray, 30, 100) > 0
+    if valid is not None:
+        edges &= valid
     gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0)
     gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1)
     vertical = (edges & (np.abs(gx) > np.abs(gy))).astype(np.uint8)
     horizontal = (edges & (np.abs(gy) >= np.abs(gx))).astype(np.uint8)
+    if straight:
+        # A line a little off straight steps sideways a pixel now and then; thicken it so the run holds.
+        run = np.ones((STRAIGHT_RUN, 1), np.uint8)
+        vertical = cv2.morphologyEx(cv2.dilate(vertical, np.ones((1, 3), np.uint8)), cv2.MORPH_OPEN, run)
+        horizontal = cv2.morphologyEx(cv2.dilate(horizontal, np.ones((3, 1), np.uint8)), cv2.MORPH_OPEN, run.T)
     vertical = cv2.dilate(vertical, np.ones((1, SIDE_EDGE), np.uint8)).astype(np.float32)
     horizontal = cv2.dilate(horizontal, np.ones((SIDE_EDGE, 1), np.uint8)).astype(np.float32)
     return vertical, horizontal
@@ -233,8 +277,10 @@ def separate_rectangles(candidates: list[tuple[float, tuple[int, int, int, int]]
 SIZE_STEP = 1.05  # card heights tried go up by this much at a time
 SIZE_RANGE = (0.06, 0.95)  # smallest and largest card height tried, as a share of the photo's shorter side
 SIZE_POOL = 0.1  # each height tried also takes in rectangles up to this much smaller or larger
-WRONG_SIZE = 1.6  # the outlines' cards are this many times smaller or larger than the rectangles'...
-MORE_COVERED = 2.0  # ...and the rectangles cover this many times more of the photo: the outlines are wrong
+# The outlines are wrong when their cards are WRONG_SIZE times smaller or larger than the rectangles',
+# and the rectangles cover MORE_COVERED times more of the photo.
+WRONG_SIZE = 1.6
+MORE_COVERED = 2.0
 MIN_SEEDS = 3
 SIZE_CHECK_SIZE = 1200  # photos bigger than this (at DETECT_SIZE, so most) are checked at half size
 SAME_SIZE = 0.12  # an outline this close to the rectangles' size, across and down, is kept
@@ -302,7 +348,173 @@ def check_card_size(
         rect = cv2.boundingRect(box.astype(np.float32))
         if not any(overlap_share(rect, cv2.boundingRect(k.astype(np.float32))) > OVERLAP for k in kept):
             kept.append(box)
-    return kept, [np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], dtype=np.float32) for x, y, w, h in seeds]
+    return kept, [box_of(r) for r in seeds]
+
+
+# The search on a straightened photo (see straightened_rectangles).
+# Card sizes tried: widths as shares of the photo's longest side (smallest, largest, step), and
+# heights as multiples of the width, as a photo taken at a slant squashes cards from top to bottom.
+GUESS_WIDTHS = (0.03, 0.3, 1.07)
+GUESS_RATIOS = (1.1, 1.25, 1.4, 1.55)
+MIN_GUESSED = 3  # cards a size must find before it is believed
+STRAIGHTEN_BELOW = 10  # the search is only tried when fewer cards than this were found the usual way
+
+
+def straightened_rectangles(gray: np.ndarray) -> list[np.ndarray]:
+    """The deck's cards found as card-sized rectangles alone, on the photo straightened.
+
+    For photos where no outline closes or the ones that do give the wrong size:
+    fanned stacks whose cards touch, on a busy mat, taken at a slant. The
+    rectangle search can't take its size from outlines then, and in a photo taken
+    at a slant the cards' sides lean and the cards at the back look smaller, so
+    no upright rectangle of one size fits them all. So the photo is
+    straightened first (see `Straightened`): cards then stand upright and are all
+    one size. Only edges running straight count, so the art on a card's face and
+    a playmat's pattern drop out. Every card size in a range is tried, the one
+    finding the most cards that don't overlap is taken, and the search then
+    grows from those cards as card_sized_rectangles does.
+    """
+    view = Straightened(gray)
+    vertical, horizontal = side_edges(view.gray, view.valid, straight=True)
+    guess = guess_card_size(vertical, horizontal)
+    if guess is None:
+        return []
+    width, height = guess
+    candidates = []
+    for size in SEARCH_SCALES:
+        candidates += rectangles(vertical, horizontal, round(width * size), round(height * size))
+    # The deck is where the best rectangles of the guessed size are.
+    start = separate_rectangles([c for c in candidates if c[1][2:] == (round(width), round(height))])
+    rects = start + grow_deck(candidates, start, [box_of(r) for r in start], width, height)
+    return [view.to_photo(box_of(r)) for r in rects]
+
+
+def guess_card_size(vertical: np.ndarray, horizontal: np.ndarray) -> tuple[float, float] | None:
+    """The card size (width, height) at which the most rectangles that don't overlap are found.
+
+    Tried at half size, for speed. On a tie the bigger size wins, as a card's
+    inner frame gives a slightly smaller rectangle inside it. None when no size
+    finds MIN_GUESSED cards.
+    """
+    half = [cv2.resize(m, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA) for m in (vertical, horizontal)]
+    longest = max(half[0].shape)
+    smallest, largest, step = GUESS_WIDTHS
+    best, best_key = None, (MIN_GUESSED - 1, 0)
+    cw = smallest * longest
+    while cw <= largest * longest:
+        for ratio in GUESS_RATIOS:
+            key = (len(separate_rectangles(rectangles(*half, round(cw), round(cw * ratio)))), round(cw))
+            if key > best_key:
+                best, best_key = (round(cw) * 2.0, round(cw * ratio) * 2.0), key
+        cw *= step
+    return best
+
+
+STRAIGHTEN_SEGMENT = 40  # pixels (at DETECT_SIZE): shortest straight line used to see how the photo slants
+STRAIGHTEN_ANGLE = 25  # degrees: lines this close to upright (or level) are taken as cards' sides
+STRAIGHTEN_FIT = 1.0  # degrees: how far a line may point off a vanishing point and still agree with it
+MAX_STRETCH = 2.0  # a straightening that grows one corner of the photo this much more than another is a bad guess
+
+
+class Straightened:
+    """The photo as if taken from straight above, so the cards on the table stand upright.
+
+    In a photo of a table taken at a slant, lines that are parallel on the
+    table meet at a vanishing point. That point is found for the cards'
+    upright sides and for their level ones, from the photo's long straight
+    lines, and a perspective warp sends both to infinity, making those sides
+    upright and level again. A photo taken straight on (or a screenshot) has
+    its lines parallel already, and the warp does next to nothing.
+    """
+
+    def __init__(self, gray: np.ndarray):
+        h, w = gray.shape
+        self.matrix, self.size = np.eye(3), (w, h)
+        segments = cv2.createLineSegmentDetector().detect(gray)[0]
+        if segments is not None:
+            segments = segments.reshape(-1, 4)
+            segments = segments[np.hypot(*(segments[:, 2:] - segments[:, :2]).T) >= STRAIGHTEN_SEGMENT]
+            rng = np.random.default_rng(0)
+            warp = straightening(vanishing_point(segments, True, rng), vanishing_point(segments, False, rng), w, h)
+            if warp is not None:
+                self.matrix, self.size = warp
+        self.inverse = np.linalg.inv(self.matrix)
+        self.gray = cv2.warpPerspective(gray, self.matrix, self.size)
+        inside = cv2.warpPerspective(np.full((h, w), 255, np.uint8), self.matrix, self.size)
+        # The edge of the warped photo isn't an edge in the photo.
+        self.valid = cv2.erode(inside, np.ones((5, 5), np.uint8)) > 0
+
+    def to_photo(self, box: np.ndarray) -> np.ndarray:
+        points = cv2.perspectiveTransform(box.reshape(-1, 1, 2).astype(np.float64), self.inverse)
+        return points.reshape(-1, 2).astype(np.float32)
+
+
+def vanishing_point(segments: np.ndarray, upright: bool, rng: np.random.Generator) -> np.ndarray:
+    """Where the photo's near-upright (or near-level) lines meet, in homogeneous coordinates.
+
+    Where pairs of lines cross is tried, and the point the most line length
+    points at is kept. Lines parallel in the photo meet at infinity (the third
+    coordinate is 0); that is also the answer when there are too few lines.
+    """
+    default = np.array([0.0, 1.0, 0.0]) if upright else np.array([1.0, 0.0, 0.0])
+    d = segments[:, 2:] - segments[:, :2]
+    angle = np.degrees(np.arctan2(d[:, 1], d[:, 0])) % 180
+    keep = (np.abs(angle - 90) if upright else np.minimum(angle, 180 - angle)) < STRAIGHTEN_ANGLE
+    segments, d = segments[keep], d[keep]
+    if len(segments) < 4:
+        return default
+    length = np.hypot(d[:, 0], d[:, 1])
+    direction = d / length[:, None]
+    middle = (segments[:, :2] + segments[:, 2:]) / 2
+    ones = np.ones((len(segments), 1))
+    lines = np.cross(np.hstack([segments[:, :2], ones]), np.hstack([segments[:, 2:], ones]))
+    best, best_point = -1.0, default
+    for i, j in rng.integers(0, len(segments), size=(400, 2)):
+        point = np.cross(lines[i], lines[j])
+        if i == j or not np.abs(point).any():
+            continue
+        point = point / np.linalg.norm(point)
+        # The direction from each line's middle towards the point (this works for a point at infinity too).
+        toward = point[:2][None, :] - middle * point[2]
+        cos = np.abs((toward * direction).sum(axis=1)) / np.maximum(np.linalg.norm(toward, axis=1), 1e-12)
+        support = float(length[cos > np.cos(np.radians(STRAIGHTEN_FIT))].sum())
+        if support > best:
+            best, best_point = support, point
+    return best_point
+
+
+def straightening(upright: np.ndarray, level: np.ndarray, w: int, h: int) -> tuple[np.ndarray, tuple[int, int]] | None:
+    """The warp sending both vanishing points to infinity, along the y and x axes, and its output size.
+
+    The line through both points (the horizon) is sent to infinity, then the two
+    directions are turned and sheared onto the axes. The result is scaled to keep
+    the photo's longest side. None when the points don't make a sensible warp.
+    """
+    horizon = np.cross(upright, level)
+    centre = np.array([w / 2, h / 2, 1.0])
+    if abs(horizon @ centre) < 1e-12:
+        return None
+    projective = np.array([[1.0, 0, 0], [0, 1.0, 0], horizon / (horizon @ centre)])
+    corners = np.array([[0, 0, 1], [w, 0, 1], [w, h, 1], [0, h, 1]], np.float64)
+    depth = corners @ projective[2]
+    if (depth <= 0).any():
+        return None  # part of the photo lies beyond the horizon
+    if (depth.max() / depth.min()) ** 2 > MAX_STRETCH:
+        return None  # areas scale by about 1 / depth²
+    down, across = (projective @ upright)[:2], (projective @ level)[:2]
+    down, across = down / np.linalg.norm(down), across / np.linalg.norm(across)
+    down = down if down[1] > 0 else -down
+    across = across if across[0] > 0 else -across
+    if abs(float(across[0] * down[1] - across[1] * down[0])) < 0.5:
+        return None  # the two directions are nearly the same: not a table's rows and columns
+    turn = np.eye(3)
+    turn[:2, :2] = np.linalg.inv(np.column_stack([across, down]))
+    matrix = turn @ projective
+    warped = cv2.perspectiveTransform(corners[:, None, :2], matrix).reshape(-1, 2)
+    (x0, y0), (x1, y1) = warped.min(axis=0), warped.max(axis=0)
+    fit = max(w, h) / max(x1 - x0, y1 - y0)
+    matrix = np.array([[fit, 0, -x0 * fit], [0, fit, -y0 * fit], [0, 0, 1]]) @ matrix
+    return matrix, (int(np.ceil((x1 - x0) * fit)), int(np.ceil((y1 - y0) * fit)))
 
 
 def overlap_share(a, b) -> float:

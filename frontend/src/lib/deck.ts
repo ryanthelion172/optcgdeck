@@ -126,12 +126,18 @@ export function countByCategory(deck: Deck, lookup: CardLookup): Record<string, 
 
 /**
  * Text decklist in the common "4xOP01-016" format, one card per line,
- * with the Leader first as "1x...".
+ * with the Leader first as "1x...". Given `lookup`, each line also gets the
+ * card's name after the number, as "4xOP01-016 Nami"; parseDecklist reads
+ * both forms.
  */
-export function exportDecklist(deck: Deck): string {
+export function exportDecklist(deck: Deck, lookup?: CardLookup): string {
+  const line = (count: number, id: string) => {
+    const name = lookup?.(id)?.name
+    return name ? `${count}x${id} ${name}` : `${count}x${id}`
+  }
   const lines: string[] = []
-  if (deck.leaderId) lines.push(`1x${deck.leaderId}`)
-  for (const id of Object.keys(deck.cards).sort()) lines.push(`${deck.cards[id]}x${id}`)
+  if (deck.leaderId) lines.push(line(1, deck.leaderId))
+  for (const id of Object.keys(deck.cards).sort()) lines.push(line(deck.cards[id], id))
   return lines.join('\n')
 }
 
