@@ -44,23 +44,33 @@ export function ScanModal({ cards, lookup, deckNames, onCreate, onClose }: Props
     return () => URL.revokeObjectURL(url)
   }, [photo])
 
-  const pick = (file: File | undefined) => {
-    if (!file) return
+  // Aborts the scan in progress, if any.
+  const abort = useRef<AbortController | null>(null)
+
+  /** Drop the photo and stop any scan of it, back to picking a photo. */
+  const reset = () => {
     scanId.current++
+    abort.current?.abort()
+    abort.current = null
     setBusy(false)
-    setPhoto(file)
+    setPhoto(null)
+    setPreview('')
     setResult(null)
     setRows([])
     setError('')
   }
 
-  const scan = async () => {
-    if (!photo) return
-    const id = ++scanId.current
+  /** Picking a photo scans it straight away; Cancel backs out. */
+  const pick = async (file: File | undefined) => {
+    if (!file) return
+    reset()
+    setPhoto(file)
+    const id = scanId.current
+    const controller = new AbortController()
+    abort.current = controller
     setBusy(true)
-    setError('')
     try {
-      const res = await scanPhoto(photo, mode)
+      const res = await scanPhoto(file, mode, controller.signal)
       if (id !== scanId.current) return
       const found = res.cards.flatMap((c) => {
         const card = lookup(c.id)
@@ -75,9 +85,14 @@ export function ScanModal({ cards, lookup, deckNames, onCreate, onClose }: Props
     } catch (e) {
       if (id === scanId.current) setError((e as Error).message)
     } finally {
-      if (id === scanId.current) setBusy(false)
+      if (id === scanId.current) {
+        setBusy(false)
+        abort.current = null
+      }
     }
   }
+
+  useEffect(() => () => abort.current?.abort(), [])
 
   const leaderRow = rows.find((r) => r.card.category === 'Leader')
   const mainRows = rows.filter((r) => r.card.category !== 'Leader')
@@ -137,7 +152,11 @@ export function ScanModal({ cards, lookup, deckNames, onCreate, onClose }: Props
         accept="image/*"
         {...(capture ? { capture: 'environment' as const } : {})}
         className="hidden"
-        onChange={(e) => pick(e.target.files?.[0])}
+        onChange={(e) => {
+          pick(e.target.files?.[0])
+          // Let the same photo be picked again after Cancel.
+          e.target.value = ''
+        }}
       />
     </label>
   )
@@ -167,9 +186,10 @@ export function ScanModal({ cards, lookup, deckNames, onCreate, onClose }: Props
             </div>
           )}
           {error && <p className="text-sm text-red-300">{error}</p>}
-          <div className="flex justify-end">
-            <Button variant="primary" onClick={scan} disabled={!photo || busy}>
-              {busy ? 'Scanning…' : 'Scan photo'}
+          <div className="flex items-center justify-end gap-3">
+            {busy && <span className="text-sm text-slate-400">Scanning…</span>}
+            <Button onClick={reset} disabled={!photo}>
+              Cancel
             </Button>
           </div>
         </div>
@@ -332,7 +352,7 @@ export function ScanModal({ cards, lookup, deckNames, onCreate, onClose }: Props
             </div>
           </div>
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setResult(null)}>Scan another photo</Button>
+            <Button onClick={reset}>Scan another photo</Button>
             <Button variant="primary" onClick={create} disabled={!leaderRow && total === 0}>
               Create deck
             </Button>
