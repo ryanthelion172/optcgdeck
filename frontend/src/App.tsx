@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import type { Card, Deck } from './types'
 import { deleteDeck as deleteDeckOnServer, fetchCards, fetchDecks, saveDeck } from './lib/api'
 import { DeckSaver, type SaveStatus } from './lib/deckSaver'
-import { changeCount, deckSize, matchesLeader, newDeck, validateDeck, DECK_SIZE } from './lib/deck'
+import { changeCount, deckSize, matchesLeader, newDeck, nextNewDeckName, validateDeck, DECK_SIZE } from './lib/deck'
 import { emptyFilters, type Filters } from './lib/search'
 import { applyTheme, initialTheme, type Theme } from './lib/theme'
 import { CardBrowser } from './components/CardBrowser'
@@ -10,6 +10,7 @@ import { DeckPanel } from './components/DeckPanel'
 import { CardDetail } from './components/CardDetail'
 import { DecklistModal } from './components/DecklistModal'
 import { ScanModal } from './components/ScanModal'
+import { DeckList, HomeScreen } from './components/Home'
 import { Button } from './components/ui'
 
 function filtersFor(leader: Card | undefined): Filters {
@@ -31,6 +32,11 @@ export default function App() {
   // from its entry here gets saved.
   const synced = useRef(new Map<string, Deck>())
   const [saver] = useState(() => new DeckSaver(saveDeck, deleteDeckOnServer, setSaveStatus))
+  // Which screen is showing: the start screen, the list of decks, or one deck open in the builder.
+  const [view, setView] = useState<View>({ screen: 'home' })
+  const [scanning, setScanning] = useState(false)
+  const byId = useMemo(() => new Map((cards ?? []).map((c) => [c.id, c])), [cards])
+  const lookup = useCallback((id: string) => byId.get(id), [byId])
 
   useEffect(() => {
     let cancelled = false
@@ -38,8 +44,7 @@ export default function App() {
       ([loadedCards, loadedDecks]) => {
         if (cancelled) return
         synced.current = new Map(loadedDecks.map((d) => [d.id, d]))
-        // First visit: start with an empty deck (saved like any other change).
-        setDecks(loadedDecks.length > 0 ? loadedDecks : [newDeck('My first deck')])
+        setDecks(loadedDecks)
         setCards(loadedCards)
       },
       (e: Error) => !cancelled && setError(e.message),
@@ -98,8 +103,53 @@ export default function App() {
       </p>
     )
   }
+  const openNew = (d: Deck, tab: Tab = 'cards') => {
+    setDecks((all) => all && [...all, d])
+    setView({ screen: 'builder', deckId: d.id, tab })
+  }
+  const newByHand = () => openNew(newDeck(nextNewDeckName(decks.map((d) => d.name))))
+
+  if (view.screen !== 'builder' || !decks.some((d) => d.id === view.deckId)) {
+    return (
+      <>
+        {view.screen === 'decks' ? (
+          <DeckList
+            decks={decks}
+            lookup={lookup}
+            onOpen={(id) => setView({ screen: 'builder', deckId: id, tab: 'cards' })}
+            onBack={() => setView({ screen: 'home' })}
+            onNew={() => setView({ screen: 'home' })}
+          />
+        ) : (
+          <HomeScreen
+            onEditDecks={() => setView({ screen: 'decks' })}
+            onNewByHand={newByHand}
+            onNewFromPhoto={() => setScanning(true)}
+          />
+        )}
+        {scanning && (
+          <ScanModal
+            cards={cards}
+            lookup={lookup}
+            deckNames={decks.map((d) => d.name)}
+            onCreate={(name, leaderId, scanned) => {
+              setScanning(false)
+              openNew({ ...newDeck(name), leaderId, cards: scanned }, 'deck')
+            }}
+            onClose={() => setScanning(false)}
+          />
+        )}
+      </>
+    )
+  }
+
   return (
     <Builder
+      key={view.deckId}
+      initialDeckId={view.deckId}
+      initialTab={view.tab}
+      onHome={() => setView({ screen: 'home' })}
+      onDeckList={() => setView({ screen: 'decks' })}
       cards={cards}
       decks={decks}
       setDecks={setDecks}
@@ -111,7 +161,14 @@ export default function App() {
   )
 }
 
+type Tab = 'cards' | 'deck'
+type View = { screen: 'home' } | { screen: 'decks' } | { screen: 'builder'; deckId: string; tab: Tab }
+
 function Builder({
+  initialDeckId,
+  initialTab,
+  onHome,
+  onDeckList,
   cards,
   decks,
   setDecks,
@@ -120,6 +177,10 @@ function Builder({
   theme,
   onToggleTheme,
 }: {
+  initialDeckId: string
+  initialTab: Tab
+  onHome: () => void
+  onDeckList: () => void
   cards: Card[]
   decks: Deck[]
   setDecks: Dispatch<SetStateAction<Deck[] | null>>
@@ -128,12 +189,12 @@ function Builder({
   theme: Theme
   onToggleTheme: () => void
 }) {
-  const [currentId, setCurrentId] = useState(decks[0].id)
+  const [currentId, setCurrentId] = useState(initialDeckId)
   const [filters, setFilters] = useState<Filters>(emptyFilters)
   const [selected, setSelected] = useState<Card | null>(null)
   const [showList, setShowList] = useState(false)
   const [showScan, setShowScan] = useState(false)
-  const [tab, setTab] = useState<'cards' | 'deck'>('cards')
+  const [tab, setTab] = useState<Tab>(initialTab)
   const [deleting, setDeleting] = useState(false)
 
   const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards])
@@ -155,7 +216,7 @@ function Builder({
   const change = (card: Card, delta: number) => modifyDeck(deck.id, (d) => changeCount(d, card, delta))
 
   const createDeck = () => {
-    addDeck(newDeck(`Deck ${decks.length + 1}`))
+    addDeck(newDeck(nextNewDeckName(decks.map((d) => d.name))))
   }
   const createFromScan = (name: string, leaderId: string | null, scanned: Record<string, number>) => {
     const d = {
@@ -183,13 +244,8 @@ function Builder({
     } finally {
       setDeleting(false)
     }
-    const rest = decks.filter((d) => d.id !== id)
-    if (rest.length === 0) rest.push(newDeck('My first deck'))
-    setDecks((all) => {
-      const left = (all ?? []).filter((d) => d.id !== id)
-      return left.length > 0 ? left : rest
-    })
-    setCurrentId(rest[0].id)
+    setDecks((all) => all && all.filter((d) => d.id !== id))
+    onDeckList()
   }
   const pickLeader = () => {
     setFilters({ ...emptyFilters, leaders: true })
@@ -212,9 +268,12 @@ function Builder({
   return (
     <div className="flex h-full flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-slate-800 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
-        <h1 className="mr-2 text-base font-bold tracking-tight">
+        <button onClick={onDeckList} className="rounded-lg px-2 py-2 text-sm hover:bg-slate-800" title="Back to your decks">
+          ← Decks
+        </button>
+        <button onClick={onHome} className="mr-2 text-base font-bold tracking-tight" title="Back to the start screen">
           <span className="text-red-500">OPTCG</span> Decks
-        </h1>
+        </button>
         <select
           aria-label="Current deck"
           value={currentId}
