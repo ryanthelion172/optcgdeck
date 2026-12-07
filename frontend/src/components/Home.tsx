@@ -31,7 +31,7 @@ export function HomeScreen({
       <Title />
       <div className="flex flex-col gap-6 sm:flex-row sm:gap-16">
         <button className={bigButton} onClick={onEditDecks}>
-          Edit decks
+          Edit deck
         </button>
         <button className={bigButton} onClick={() => setChoosing(true)}>
           New deck
