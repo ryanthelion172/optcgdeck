@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router'
 import type { Card, Deck } from './types'
 import { deleteDeck as deleteDeckOnServer, fetchCards, fetchDecks, saveDeck } from './lib/api'
 import { DeckSaver, type SaveStatus } from './lib/deckSaver'
@@ -32,8 +33,8 @@ export default function App() {
   // from its entry here gets saved.
   const synced = useRef(new Map<string, Deck>())
   const [saver] = useState(() => new DeckSaver(saveDeck, deleteDeckOnServer, setSaveStatus))
-  // Which screen is showing: the start screen, the list of decks, or one deck open in the builder.
-  const [view, setView] = useState<View>({ screen: 'home' })
+  // Screens are routes: / (start), /decks (deck list), /decks/:deckId (builder).
+  const navigate = useNavigate()
   const [scanning, setScanning] = useState(false)
   const byId = useMemo(() => new Map((cards ?? []).map((c) => [c.id, c])), [cards])
   const lookup = useCallback((id: string) => byId.get(id), [byId])
@@ -105,82 +106,70 @@ export default function App() {
   }
   const openNew = (d: Deck, tab: Tab = 'cards') => {
     setDecks((all) => all && [...all, d])
-    setView({ screen: 'builder', deckId: d.id, tab })
+    navigate(`/decks/${d.id}`, { state: { tab } })
   }
   const newByHand = () => openNew(newDeck(nextNewDeckName(decks.map((d) => d.name))))
 
-  if (view.screen !== 'builder' || !decks.some((d) => d.id === view.deckId)) {
-    return (
-      <>
-        {view.screen === 'decks' ? (
-          <DeckList
-            decks={decks}
-            lookup={lookup}
-            onOpen={(id) => setView({ screen: 'builder', deckId: id, tab: 'cards' })}
-            onBack={() => setView({ screen: 'home' })}
-            onNew={() => setView({ screen: 'home' })}
-          />
-        ) : (
-          <HomeScreen
-            onEditDecks={() => setView({ screen: 'decks' })}
-            onNewByHand={newByHand}
-            onNewFromPhoto={() => setScanning(true)}
-          />
-        )}
-        {scanning && (
-          <ScanModal
-            cards={cards}
-            lookup={lookup}
-            deckNames={decks.map((d) => d.name)}
-            onCreate={(name, leaderId, scanned) => {
-              setScanning(false)
-              openNew({ ...newDeck(name), leaderId, cards: scanned }, 'deck')
-            }}
-            onClose={() => setScanning(false)}
-          />
-        )}
-      </>
-    )
-  }
-
   return (
-    <Builder
-      key={view.deckId}
-      initialDeckId={view.deckId}
-      initialTab={view.tab}
-      onHome={() => setView({ screen: 'home' })}
-      onDeckList={() => setView({ screen: 'decks' })}
-      cards={cards}
-      decks={decks}
-      setDecks={setDecks}
-      saver={saver}
-      saveStatus={saveStatus}
-      theme={theme}
-      onToggleTheme={toggleTheme}
-    />
+    <>
+      <Routes>
+        <Route
+          path="/"
+          element={
+            <HomeScreen
+              onEditDecks={() => navigate('/decks')}
+              onNewByHand={newByHand}
+              onNewFromPhoto={() => setScanning(true)}
+            />
+          }
+        />
+        <Route
+          path="/decks"
+          element={
+            <DeckList
+              decks={decks}
+              lookup={lookup}
+              onOpen={(id) => navigate(`/decks/${id}`)}
+              onBack={() => navigate('/')}
+              onNew={() => navigate('/')}
+            />
+          }
+        />
+        <Route
+          path="/decks/:deckId"
+          element={
+            <BuilderRoute
+              cards={cards}
+              decks={decks}
+              setDecks={setDecks}
+              saver={saver}
+              saveStatus={saveStatus}
+              theme={theme}
+              onToggleTheme={toggleTheme}
+            />
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+      {scanning && (
+        <ScanModal
+          cards={cards}
+          lookup={lookup}
+          deckNames={decks.map((d) => d.name)}
+          onCreate={(name, leaderId, scanned) => {
+            setScanning(false)
+            openNew({ ...newDeck(name), leaderId, cards: scanned }, 'deck')
+          }}
+          onClose={() => setScanning(false)}
+        />
+      )}
+    </>
   )
 }
 
 type Tab = 'cards' | 'deck'
-type View = { screen: 'home' } | { screen: 'decks' } | { screen: 'builder'; deckId: string; tab: Tab }
 
-function Builder({
-  initialDeckId,
-  initialTab,
-  onHome,
-  onDeckList,
-  cards,
-  decks,
-  setDecks,
-  saver,
-  saveStatus,
-  theme,
-  onToggleTheme,
-}: {
-  initialDeckId: string
-  initialTab: Tab
-  onHome: () => void
-  onDeckList: () => void
+type BuilderProps = {
   cards: Card[]
   decks: Deck[]
   setDecks: Dispatch<SetStateAction<Deck[] | null>>
@@ -188,8 +177,31 @@ function Builder({
   saveStatus: SaveStatus
   theme: Theme
   onToggleTheme: () => void
-}) {
-  const [currentId, setCurrentId] = useState(initialDeckId)
+}
+
+/** /decks/:deckId: the builder for that deck, or back to the deck list if there's no such deck. */
+function BuilderRoute(props: BuilderProps) {
+  const { deckId = '' } = useParams()
+  const location = useLocation()
+  if (!props.decks.some((d) => d.id === deckId)) return <Navigate to="/decks" replace />
+  const tab: Tab = (location.state as { tab?: Tab } | null)?.tab ?? 'cards'
+  return <Builder key={deckId} deckId={deckId} initialTab={tab} {...props} />
+}
+
+function Builder({
+  deckId: currentId,
+  initialTab,
+  cards,
+  decks,
+  setDecks,
+  saver,
+  saveStatus,
+  theme,
+  onToggleTheme,
+}: BuilderProps & { deckId: string; initialTab: Tab }) {
+  const navigate = useNavigate()
+  const onHome = () => navigate('/')
+  const onDeckList = () => navigate('/decks')
   const [filters, setFilters] = useState<Filters>(emptyFilters)
   const [selected, setSelected] = useState<Card | null>(null)
   const [showList, setShowList] = useState(false)
@@ -209,9 +221,9 @@ function Builder({
   // render), so quick taps in a row can't overwrite each other.
   const modifyDeck = (id: string, fn: (d: Deck) => Deck) =>
     setDecks((all) => all && all.map((d) => (d.id === id ? fn(d) : d)))
-  const addDeck = (d: Deck) => {
+  const addDeck = (d: Deck, tab: Tab = 'cards') => {
     setDecks((all) => all && [...all, d])
-    setCurrentId(d.id)
+    navigate(`/decks/${d.id}`, { state: { tab } })
   }
   const change = (card: Card, delta: number) => modifyDeck(deck.id, (d) => changeCount(d, card, delta))
 
@@ -224,9 +236,8 @@ function Builder({
       leaderId,
       cards: scanned,
     }
-    addDeck(d)
     setShowScan(false)
-    setTab('deck')
+    addDeck(d, 'deck')
   }
   const renameDeck = () => {
     const name = prompt('Deck name', deck.name)?.trim()
@@ -277,7 +288,7 @@ function Builder({
         <select
           aria-label="Current deck"
           value={currentId}
-          onChange={(e) => setCurrentId(e.target.value)}
+          onChange={(e) => navigate(`/decks/${e.target.value}`)}
           className="min-w-0 max-w-[50vw] flex-1 rounded-lg bg-slate-800 px-2 py-2 text-sm sm:flex-none"
         >
           {decks.map((d) => (
