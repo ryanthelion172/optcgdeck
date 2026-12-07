@@ -13,9 +13,14 @@ database refuses to delete a card that any deck still uses.
   them (photo scanning); the app is sent base arts only.
 - `card_names`: each card's name in other languages (e.g. Japanese), keyed by
   card number, so a name read off a Japanese card can be looked up.
-- `users`: accounts. A deck belongs to a user (`owner_id`), or, for decks made
-  without an account, to an "owner key": a random secret the app creates on
-  the device, of which only a SHA-256 hash is saved.
+- `users`: accounts.
+- `folders`: each owner's folders of decks. A folder belongs to a user
+  (`owner_id`), or, for folders made without an account, to an "owner key": a
+  random secret the app creates on the device, of which only a SHA-256 hash is
+  saved. A folder can sit inside another (`parent_id`), and every deck is in
+  exactly one folder (`decks.folder_id`); a deck's owner is its folder's owner.
+  Each owner has one top-level folder, "Main", and every other folder is a
+  subfolder of it. Decks go in Main when no folder is given.
 """
 
 from __future__ import annotations
@@ -33,6 +38,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -171,27 +177,62 @@ class User(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
-    decks: Mapped[list[Deck]] = relationship(back_populates="owner", cascade="all, delete-orphan", passive_deletes=True)
+    folders: Mapped[list[Folder]] = relationship(back_populates="owner", cascade="all, delete-orphan", passive_deletes=True)
 
 
-class Deck(Base):
-    __tablename__ = "decks"
+MAIN_FOLDER = "Main"
+
+
+class Folder(Base):
+    """A folder of decks, owned like a deck is. `parent_id` is the folder it sits in; only the owner's Main folder has none."""
+
+    __tablename__ = "folders"
     __table_args__ = (
-        CheckConstraint("owner_id IS NOT NULL OR owner_hash IS NOT NULL", name="decks_have_an_owner"),
+        CheckConstraint("owner_id IS NOT NULL OR owner_hash IS NOT NULL", name="folders_have_an_owner"),
+        CheckConstraint("parent_id IS NULL OR parent_id <> id", name="folders_not_inside_themselves"),
+        # Main is each owner's root folder: every other folder sits inside it (or deeper).
+        CheckConstraint("parent_id IS NOT NULL OR name = 'Main'", name="folders_only_main_at_top"),
+        # No two folders with the same name in the same place, for the same owner.
+        # NULLS NOT DISTINCT so this also holds for top-level folders (parent_id NULL).
+        UniqueConstraint(
+            "owner_id", "owner_hash", "parent_id", "name",
+            name="uq_folders_owner_parent_name", postgresql_nulls_not_distinct=True,
+        ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
-    # The deck's owner: a user account, or for decks made without one, the owner key's hash.
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     owner_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     owner_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    # Deleting a folder deletes its subfolders (and their decks).
+    # FRONTEND NOTE: when folders are added to the app, deleting a folder must first show a
+    # pop-up warning that every subfolder and deck inside it will be deleted too.
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("folders.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(100))
-    leader_id: Mapped[str | None] = mapped_column(ForeignKey("cards.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
-    owner: Mapped[User | None] = relationship(back_populates="decks")
+    owner: Mapped[User | None] = relationship(back_populates="folders")
+    parent: Mapped[Folder | None] = relationship(remote_side="Folder.id", back_populates="subfolders")
+    subfolders: Mapped[list[Folder]] = relationship(back_populates="parent", cascade="all, delete-orphan", passive_deletes=True)
+    decks: Mapped[list[Deck]] = relationship(back_populates="folder", cascade="all, delete-orphan", passive_deletes=True)
+
+
+class Deck(Base):
+    __tablename__ = "decks"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    leader_id: Mapped[str | None] = mapped_column(ForeignKey("cards.id", ondelete="RESTRICT"))
+    # The folder the deck is in, which also says who owns it. Deleting the folder deletes the deck.
+    folder_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("folders.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    folder: Mapped[Folder] = relationship(back_populates="decks")
     cards: Mapped[list[DeckCard]] = relationship(
         back_populates="deck", cascade="all, delete-orphan", order_by="DeckCard.card_id"
     )

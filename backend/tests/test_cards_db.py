@@ -71,29 +71,33 @@ def test_a_card_in_a_deck_cannot_be_deleted(database):
 def test_decks_can_belong_to_a_user(database):
     from sqlalchemy.exc import IntegrityError as Integrity
 
-    from app.models import Deck, User
+    from app.models import Deck, Folder, User
 
     with database.session_factory()() as db:
         user = User(email="Tester@Example.com")
         db.add(user)
         db.flush()
-        db.add(Deck(id=uuid.uuid4(), owner_id=user.id, name="Account deck"))
+        main = Folder(owner_id=user.id, name="Main")
+        db.add(main)
+        db.flush()
+        db.add(Deck(id=uuid.uuid4(), name="Account deck", folder_id=main.id))
         db.commit()
-        assert [d.name for d in user.decks] == ["Account deck"]
+        assert [d.name for f in user.folders for d in f.decks] == ["Account deck"]
 
         db.add(User(email="tester@example.com"))  # same email, other case
         with pytest.raises(Integrity):
             db.commit()
         db.rollback()
 
-        db.add(Deck(id=uuid.uuid4(), name="Nobody's"))  # no owner at all
+        db.add(Folder(name="Main"))  # no owner at all
         with pytest.raises(Integrity):
             db.commit()
         db.rollback()
 
-        db.delete(db.get(User, user.id))  # deleting an account deletes its decks
+        db.delete(db.get(User, user.id))  # deleting an account deletes its decks and folders
         db.commit()
         assert db.scalars(select(Deck).where(Deck.name == "Account deck")).all() == []
+        assert db.scalars(select(Folder).where(Folder.owner_id == user.id)).all() == []
 
 
 def test_japanese_names_are_saved_by_card_number(database):
