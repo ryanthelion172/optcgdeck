@@ -70,6 +70,11 @@ def check_folder(folder_id: uuid.UUID, owner: str, db: Session) -> None:
         raise HTTPException(status_code=422, detail="Unknown folder")
 
 
+def owns(deck: Deck, owner: str, db: Session) -> bool:
+    """A deck's owner is its folder's owner."""
+    return db.scalar(select(Folder.owner_hash).where(Folder.id == deck.folder_id)) == owner
+
+
 def check_cards(body: DeckIn, store: CardStore) -> None:
     if body.leaderId and not store.get(body.leaderId):
         raise HTTPException(status_code=422, detail=f"Unknown card {body.leaderId}")
@@ -83,7 +88,11 @@ def check_cards(body: DeckIn, store: CardStore) -> None:
 @router.get("")
 def list_decks(owner: str = Depends(owner_hash), db: Session = Depends(get_session)) -> list[DeckOut]:
     decks = db.scalars(
-        select(Deck).where(Deck.owner_hash == owner).options(selectinload(Deck.cards)).order_by(Deck.updated_at.desc())
+        select(Deck)
+        .join(Folder, Deck.folder_id == Folder.id)
+        .where(Folder.owner_hash == owner)
+        .options(selectinload(Deck.cards))
+        .order_by(Deck.updated_at.desc())
     )
     return [to_out(d) for d in decks]
 
@@ -112,12 +121,12 @@ def _save(deck_id: uuid.UUID, body: DeckIn, owner: str, db: Session) -> DeckOut:
     deck = db.scalars(
         select(Deck).where(Deck.id == deck_id).options(selectinload(Deck.cards)).with_for_update()
     ).first()
-    if deck is not None and deck.owner_hash != owner:
+    if deck is not None and not owns(deck, owner, db):
         raise HTTPException(status_code=404, detail="Deck not found")
     if body.folderId is not None:
         check_folder(body.folderId, owner, db)
     if deck is None:
-        deck = Deck(id=deck_id, owner_hash=owner, folder_id=body.folderId or main_folder_id(owner, db))
+        deck = Deck(id=deck_id, folder_id=body.folderId or main_folder_id(owner, db))
         db.add(deck)
     elif body.folderId is not None:
         deck.folder_id = body.folderId
@@ -133,7 +142,7 @@ def _save(deck_id: uuid.UUID, body: DeckIn, owner: str, db: Session) -> DeckOut:
 @router.delete("/{deck_id}", status_code=204)
 def delete_deck(deck_id: uuid.UUID, owner: str = Depends(owner_hash), db: Session = Depends(get_session)) -> Response:
     deck = db.get(Deck, deck_id)
-    if deck is None or deck.owner_hash != owner:
+    if deck is None or not owns(deck, owner, db):
         raise HTTPException(status_code=404, detail="Deck not found")
     db.delete(deck)
     db.commit()

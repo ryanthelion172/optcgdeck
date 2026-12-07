@@ -55,7 +55,7 @@ def test_only_the_key_hash_is_stored(client):
 
     put(client, str(uuid.uuid4()), {"name": "Hash check", "cards": {}})
     with get_engine().connect() as conn:
-        stored = conn.execute(text("select owner_hash from decks where owner_id is null")).scalars().all()
+        stored = conn.execute(text("select owner_hash from folders where owner_id is null")).scalars().all()
     assert KEY_A not in stored
     assert all(len(h) == 64 for h in stored)
 
@@ -166,20 +166,21 @@ def test_main_is_the_only_top_level_folder(client):
             )
 
 
-def test_folders_with_decks_or_subfolders_cannot_be_deleted(client):
+def test_deleting_a_folder_deletes_everything_inside(client):
     from sqlalchemy import text
-    from sqlalchemy.exc import IntegrityError
 
     from app.db import get_engine
 
-    top = add_folder(f"Keep {uuid.uuid4()}")
-    add_folder("Inner", parent_id=top)
-    with pytest.raises(IntegrityError), get_engine().begin() as conn:
+    top = add_folder(f"Old {uuid.uuid4()}")
+    inner = add_folder("Inner", parent_id=top)
+    a, b = str(uuid.uuid4()), str(uuid.uuid4())
+    put(client, a, {"name": "In top", "cards": {"OP01-016": 2}, "folderId": str(top)})
+    put(client, b, {"name": "In inner", "cards": {}, "folderId": str(inner)})
+    with get_engine().begin() as conn:
         conn.execute(text("delete from folders where id = :f"), {"f": top})
-    deck_id = str(uuid.uuid4())
-    put(client, deck_id, {"name": "Here", "cards": {}})
-    with pytest.raises(IntegrityError), get_engine().begin() as conn:
-        conn.execute(text("delete from folders where id = :f"), {"f": folder_of(deck_id).id})
+        assert conn.execute(text("select count(*) from folders where id in (:t, :i)"), {"t": top, "i": inner}).scalar() == 0
+        assert conn.execute(text("select count(*) from decks where id in (:a, :b)"), {"a": a, "b": b}).scalar() == 0
+        assert conn.execute(text("select count(*) from deck_cards where deck_id = :a"), {"a": a}).scalar() == 0
 
 
 def test_deleting_a_user_removes_their_folders_and_decks(database):
@@ -199,14 +200,13 @@ def test_deleting_a_user_removes_their_folders_and_decks(database):
             text("insert into folders (id, owner_id, parent_id, name) values (gen_random_uuid(), :u, :p, 'Sub') returning id"),
             {"u": user, "p": top},
         ).scalar_one()
-        conn.execute(
-            text("insert into decks (id, owner_id, name, folder_id) values (gen_random_uuid(), :u, 'D', :f)"),
-            {"u": user, "f": sub},
-        )
+        deck = conn.execute(
+            text("insert into decks (id, name, folder_id) values (gen_random_uuid(), 'D', :f) returning id"), {"f": sub}
+        ).scalar_one()
     with get_engine().begin() as conn:
         conn.execute(text("delete from users where id = :u"), {"u": user})
         assert conn.execute(text("select count(*) from folders where owner_id = :u"), {"u": user}).scalar() == 0
-        assert conn.execute(text("select count(*) from decks where owner_id = :u"), {"u": user}).scalar() == 0
+        assert conn.execute(text("select count(*) from decks where id = :d"), {"d": deck}).scalar() == 0
 
 
 def test_migration_moves_existing_decks_into_main(database):
@@ -231,14 +231,14 @@ def test_migration_moves_existing_decks_into_main(database):
     with get_engine().connect() as conn:
         rows = conn.execute(
             text(
-                "select d.name, d.owner_hash, f.name, f.owner_hash, f.parent_id from decks d "
-                "join folders f on f.id = d.folder_id where d.owner_hash in (:a, :b) order by d.name"
+                "select d.name, f.owner_hash, f.name, f.parent_id from decks d "
+                "join folders f on f.id = d.folder_id where f.owner_hash in (:a, :b) order by d.name"
             ),
             {"a": "1" * 64, "b": "2" * 64},
         ).all()
         folders = conn.execute(
             text("select owner_hash from folders where owner_hash in (:a, :b)"), {"a": "1" * 64, "b": "2" * 64}
         ).scalars().all()
-    assert [r[0] for r in rows] == ["A1", "A2", "B1"]
-    assert all(r[2] == "Main" and r[3] == r[1] and r[4] is None for r in rows)
+    assert [(r[0], r[1]) for r in rows] == [("A1", "1" * 64), ("A2", "1" * 64), ("B1", "2" * 64)]
+    assert all(r[2] == "Main" and r[3] is None for r in rows)
     assert sorted(folders) == ["1" * 64, "2" * 64]

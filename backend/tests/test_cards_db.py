@@ -80,16 +80,16 @@ def test_decks_can_belong_to_a_user(database):
         main = Folder(owner_id=user.id, name="Main")
         db.add(main)
         db.flush()
-        db.add(Deck(id=uuid.uuid4(), owner_id=user.id, name="Account deck", folder_id=main.id))
+        db.add(Deck(id=uuid.uuid4(), name="Account deck", folder_id=main.id))
         db.commit()
-        assert [d.name for d in user.decks] == ["Account deck"]
+        assert [d.name for f in user.folders for d in f.decks] == ["Account deck"]
 
         db.add(User(email="tester@example.com"))  # same email, other case
         with pytest.raises(Integrity):
             db.commit()
         db.rollback()
 
-        db.add(Deck(id=uuid.uuid4(), name="Nobody's", folder_id=main.id))  # no owner at all
+        db.add(Folder(name="Main"))  # no owner at all
         with pytest.raises(Integrity):
             db.commit()
         db.rollback()
