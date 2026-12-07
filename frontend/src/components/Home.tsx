@@ -86,29 +86,24 @@ export function DeckList({
             </button>
           </div>
         ) : (
-          <ul className="mx-auto grid max-w-4xl gap-3 sm:grid-cols-2">
+          <ul className="mx-auto grid max-w-5xl grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
             {decks.map((d) => {
               const leader: Card | undefined = d.leaderId ? lookup(d.leaderId) : undefined
               return (
                 <li key={d.id}>
                   <button
                     onClick={() => onOpen(d.id)}
-                    className="flex w-full items-center gap-3 rounded-xl bg-slate-800 p-2 text-left hover:bg-slate-700"
+                    title={`${d.name}: ${leader?.name ?? 'no Leader yet'}, ${deckSize(d)}/${DECK_SIZE} cards`}
+                    className="flex w-full flex-col overflow-hidden rounded-xl border-2 border-slate-700 bg-slate-800 text-left hover:border-slate-400"
                   >
                     {leader ? (
-                      <CardImage card={leader} showText={false} className="!w-14 shrink-0" />
+                      <CardImage card={leader} showText={false} className="!rounded-none" />
                     ) : (
-                      <div className="flex aspect-[63/88] w-14 shrink-0 items-center justify-center rounded border border-dashed border-slate-600 text-center text-[10px] text-slate-500">
-                        No Leader
+                      <div className="flex aspect-[5/7] w-full items-center justify-center text-sm text-slate-500">
+                        No Leader yet
                       </div>
                     )}
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-semibold">{d.name}</span>
-                      <span className="block truncate text-sm text-slate-400">{leader?.name ?? 'No Leader yet'}</span>
-                      <span className="text-xs text-slate-500">
-                        {deckSize(d)}/{DECK_SIZE} cards
-                      </span>
-                    </span>
+                    <span className="block truncate px-2 py-2 text-center text-sm font-semibold">{d.name}</span>
                   </button>
                 </li>
               )
