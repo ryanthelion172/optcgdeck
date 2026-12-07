@@ -11,7 +11,7 @@ import { DeckPanel } from './components/DeckPanel'
 import { CardDetail } from './components/CardDetail'
 import { DecklistModal } from './components/DecklistModal'
 import { ScanModal } from './components/ScanModal'
-import { DeckList, HomeScreen } from './components/Home'
+import { DeckList, HomeScreen, NewDeckScreen } from './components/Home'
 import { Button } from './components/ui'
 
 function filtersFor(leader: Card | undefined): Filters {
@@ -33,7 +33,7 @@ export default function App() {
   // from its entry here gets saved.
   const synced = useRef(new Map<string, Deck>())
   const [saver] = useState(() => new DeckSaver(saveDeck, deleteDeckOnServer, setSaveStatus))
-  // Screens are routes: / (start), /decks (deck list), /decks/:deckId (builder).
+  // Screens are routes: / (start), /new (how to start a new deck), /decks (deck list), /decks/:deckId (builder).
   const navigate = useNavigate()
   const [scanning, setScanning] = useState(false)
   const byId = useMemo(() => new Map((cards ?? []).map((c) => [c.id, c])), [cards])
@@ -116,10 +116,16 @@ export default function App() {
         <Route
           path="/"
           element={
-            <HomeScreen
-              onEditDecks={() => navigate('/decks')}
-              onNewByHand={newByHand}
-              onNewFromPhoto={() => setScanning(true)}
+            <HomeScreen onEditDecks={() => navigate('/decks')} onNewDeck={() => navigate('/new')} />
+          }
+        />
+        <Route
+          path="/new"
+          element={
+            <NewDeckScreen
+              onFromPhoto={() => setScanning(true)}
+              onFromScratch={newByHand}
+              onBack={() => navigate('/')}
             />
           }
         />
@@ -131,7 +137,7 @@ export default function App() {
               lookup={lookup}
               onOpen={(id) => navigate(`/decks/${id}`)}
               onBack={() => navigate('/')}
-              onNew={() => navigate('/')}
+              onNew={() => navigate('/new')}
             />
           }
         />

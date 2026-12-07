@@ -1,61 +1,77 @@
-import { useState } from 'react'
+import type { ReactNode } from 'react'
+import { FaCamera, FaMagnifyingGlass } from 'react-icons/fa6'
 import { FiPlus } from 'react-icons/fi'
 import { SlPencil } from 'react-icons/sl'
 import type { Card, Deck } from '../types'
 import { deckSize, DECK_SIZE, type CardLookup } from '../lib/deck'
 import { CardImage } from './CardImage'
-import { Modal } from './ui'
 
-function Title() {
+type Choice = { label: string; icon: ReactNode; onClick: () => void }
+
+/** A centered title over two big square buttons: the layout of the start and new-deck screens. */
+function ChoiceScreen({ choices, onBack }: { choices: [Choice, Choice]; onBack?: () => void }) {
   return (
-    <h1 className="text-2xl font-bold tracking-tight">
-      <span className="text-red-500">OPTCG</span> Decks
-    </h1>
+    <div className="relative flex h-full flex-col items-center justify-center gap-10 p-6">
+      {onBack && (
+        <button
+          onClick={onBack}
+          className="absolute left-3 top-[max(0.5rem,env(safe-area-inset-top))] rounded-lg px-3 py-2 text-sm hover:bg-slate-800"
+          aria-label="Back to start"
+        >
+          ← Back
+        </button>
+      )}
+      <h1 className="text-2xl font-bold tracking-tight">
+        <span className="text-red-500">OPTCG</span> Decks
+      </h1>
+      <div className="flex gap-6 sm:gap-16">
+        {choices.map((c) => (
+          <button
+            key={c.label}
+            onClick={c.onClick}
+            className="flex aspect-square w-36 flex-col items-center justify-center gap-3 rounded-2xl border-2 border-slate-600 bg-slate-800 text-lg font-semibold hover:border-slate-400 hover:bg-slate-700 sm:w-44"
+          >
+            <span className="flex h-12 items-center text-4xl" aria-hidden>
+              {c.icon}
+            </span>
+            {c.label}
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }
 
-const bigButton =
-  'flex aspect-square w-36 flex-col items-center justify-center gap-3 rounded-2xl sm:w-44 border-2 border-slate-600 bg-slate-800 text-lg font-semibold hover:border-slate-400 hover:bg-slate-700'
-
 /** The first screen: edit a saved deck, or make a new one. */
-export function HomeScreen({
-  onEditDecks,
-  onNewByHand,
-  onNewFromPhoto,
-}: {
-  onEditDecks: () => void
-  onNewByHand: () => void
-  onNewFromPhoto: () => void
-}) {
-  const [choosing, setChoosing] = useState(false)
+export function HomeScreen({ onEditDecks, onNewDeck }: { onEditDecks: () => void; onNewDeck: () => void }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-10 p-6">
-      <Title />
-      <div className="flex gap-6 sm:gap-16">
-        <button className={bigButton} onClick={onEditDecks}>
-          <span className="flex h-12 items-center"><SlPencil aria-hidden className="text-4xl" /></span>
-          Edit deck
-        </button>
-        <button className={bigButton} onClick={() => setChoosing(true)}>
-          <span className="flex h-12 items-center"><FiPlus aria-hidden className="text-5xl" /></span>
-          New deck
-        </button>
-      </div>
-      {choosing && (
-        <Modal title="New deck" onClose={() => setChoosing(false)}>
-          <div className="flex flex-col gap-3">
-            <button className="rounded-xl bg-slate-800 p-4 text-left hover:bg-slate-700" onClick={onNewByHand}>
-              <span className="block font-semibold">Build by hand</span>
-              <span className="text-sm text-slate-400">Start with an empty deck and add cards from the card list.</span>
-            </button>
-            <button className="rounded-xl bg-slate-800 p-4 text-left hover:bg-slate-700" onClick={onNewFromPhoto}>
-              <span className="block font-semibold">From a photo</span>
-              <span className="text-sm text-slate-400">Lay out your deck, take a photo, and the app finds the cards.</span>
-            </button>
-          </div>
-        </Modal>
-      )}
-    </div>
+    <ChoiceScreen
+      choices={[
+        { label: 'Edit deck', icon: <SlPencil />, onClick: onEditDecks },
+        { label: 'New deck', icon: <FiPlus className="text-5xl" />, onClick: onNewDeck },
+      ]}
+    />
+  )
+}
+
+/** How to start a new deck: from a photo, or from scratch. */
+export function NewDeckScreen({
+  onFromPhoto,
+  onFromScratch,
+  onBack,
+}: {
+  onFromPhoto: () => void
+  onFromScratch: () => void
+  onBack: () => void
+}) {
+  return (
+    <ChoiceScreen
+      onBack={onBack}
+      choices={[
+        { label: 'From a photo', icon: <FaCamera />, onClick: onFromPhoto },
+        { label: 'From scratch', icon: <FaMagnifyingGlass />, onClick: onFromScratch },
+      ]}
+    />
   )
 }
 
