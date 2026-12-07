@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { FiPlus } from 'react-icons/fi'
+import { SlPencil } from 'react-icons/sl'
 import type { Card, Deck } from '../types'
 import { deckSize, DECK_SIZE, type CardLookup } from '../lib/deck'
 import { CardImage } from './CardImage'
@@ -13,7 +15,7 @@ function Title() {
 }
 
 const bigButton =
-  'flex h-24 w-56 items-center justify-center rounded-2xl border-2 border-slate-600 bg-slate-800 text-lg font-semibold hover:border-slate-400 hover:bg-slate-700'
+  'flex aspect-square w-36 flex-col items-center justify-center gap-3 rounded-2xl sm:w-44 border-2 border-slate-600 bg-slate-800 text-lg font-semibold hover:border-slate-400 hover:bg-slate-700'
 
 /** The first screen: edit a saved deck, or make a new one. */
 export function HomeScreen({
@@ -29,11 +31,13 @@ export function HomeScreen({
   return (
     <div className="flex h-full flex-col items-center justify-center gap-10 p-6">
       <Title />
-      <div className="flex flex-col gap-6 sm:flex-row sm:gap-16">
+      <div className="flex gap-6 sm:gap-16">
         <button className={bigButton} onClick={onEditDecks}>
+          <span className="flex h-12 items-center"><SlPencil aria-hidden className="text-4xl" /></span>
           Edit deck
         </button>
         <button className={bigButton} onClick={() => setChoosing(true)}>
+          <span className="flex h-12 items-center"><FiPlus aria-hidden className="text-5xl" /></span>
           New deck
         </button>
       </div>
