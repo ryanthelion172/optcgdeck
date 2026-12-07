@@ -9,12 +9,13 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from .cards import CardStore, get_store
 from .db import get_session
-from .models import Deck, DeckCard
+from .models import MAIN_FOLDER, Deck, DeckCard, Folder
 
 router = APIRouter(prefix="/api/decks", tags=["decks"])
 
@@ -23,6 +24,9 @@ class DeckIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     leaderId: str | None = Field(default=None, max_length=20)
     cards: dict[str, int] = Field(default_factory=dict, max_length=200)
+    # The folder to put the deck in. Left out: a new deck goes in the owner's Main
+    # folder, and an existing deck stays where it is.
+    folderId: uuid.UUID | None = None
 
 
 class DeckOut(DeckIn):
@@ -41,8 +45,29 @@ def to_out(deck: Deck) -> DeckOut:
         name=deck.name,
         leaderId=deck.leader_id,
         cards={c.card_id: c.count for c in deck.cards},
+        folderId=deck.folder_id,
         updatedAt=deck.updated_at,
     )
+
+
+def main_folder_id(owner: str, db: Session) -> uuid.UUID:
+    """The owner's top-level Main folder, created the first time it's needed."""
+    db.execute(
+        insert(Folder)
+        .values(id=uuid.uuid4(), owner_hash=owner, name=MAIN_FOLDER)
+        .on_conflict_do_nothing(constraint="uq_folders_owner_parent_name")
+    )
+    return db.scalars(
+        select(Folder.id).where(
+            Folder.owner_id.is_(None), Folder.owner_hash == owner, Folder.parent_id.is_(None), Folder.name == MAIN_FOLDER
+        )
+    ).one()
+
+
+def check_folder(folder_id: uuid.UUID, owner: str, db: Session) -> None:
+    folder = db.get(Folder, folder_id)
+    if folder is None or folder.owner_hash != owner:
+        raise HTTPException(status_code=422, detail="Unknown folder")
 
 
 def check_cards(body: DeckIn, store: CardStore) -> None:
@@ -87,11 +112,15 @@ def _save(deck_id: uuid.UUID, body: DeckIn, owner: str, db: Session) -> DeckOut:
     deck = db.scalars(
         select(Deck).where(Deck.id == deck_id).options(selectinload(Deck.cards)).with_for_update()
     ).first()
-    if deck is None:
-        deck = Deck(id=deck_id, owner_hash=owner)
-        db.add(deck)
-    elif deck.owner_hash != owner:
+    if deck is not None and deck.owner_hash != owner:
         raise HTTPException(status_code=404, detail="Deck not found")
+    if body.folderId is not None:
+        check_folder(body.folderId, owner, db)
+    if deck is None:
+        deck = Deck(id=deck_id, owner_hash=owner, folder_id=body.folderId or main_folder_id(owner, db))
+        db.add(deck)
+    elif body.folderId is not None:
+        deck.folder_id = body.folderId
 
     deck.name = body.name
     deck.leader_id = body.leaderId and body.leaderId.upper()
