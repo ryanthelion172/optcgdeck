@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { FiGrid, FiList } from 'react-icons/fi'
 import type { Card, Deck } from '../types'
 import { costCurve, countByCategory, DECK_SIZE, deckSize, maxCopies, type CardLookup, type Problem } from '../lib/deck'
 import { CardImage } from './CardImage'
@@ -14,12 +16,33 @@ interface Props {
 
 const ORDER = ['Character', 'Event', 'Stage']
 
+type View = 'images' | 'list'
+const VIEW_KEY = 'deckView'
+
+/** The deck's card view, images unless the user last picked the list. */
+function initialView(): View {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'images'
+  } catch {
+    return 'images'
+  }
+}
+
 export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLeader }: Props) {
   const leader = deck.leaderId ? lookup(deck.leaderId) : undefined
   const size = deckSize(deck)
   const curve = costCurve(deck, lookup)
   const peak = Math.max(1, ...curve)
   const byCat = countByCategory(deck, lookup)
+  const [view, setViewState] = useState<View>(initialView)
+  const setView = (v: View) => {
+    setViewState(v)
+    try {
+      localStorage.setItem(VIEW_KEY, v)
+    } catch {
+      // Storage blocked: the choice just isn't remembered.
+    }
+  }
 
   const entries = Object.entries(deck.cards)
     .map(([id, count]) => ({ card: lookup(id), id, count }))
@@ -63,9 +86,27 @@ export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLead
             {size}
             <span className="text-base font-normal text-slate-400">/{DECK_SIZE}</span>
           </p>
-          <p className="text-xs text-slate-400">
+          <p className="flex-1 px-2 text-right text-xs text-slate-400">
             {ORDER.filter((c) => byCat[c]).map((c) => `${byCat[c]} ${c}${byCat[c] === 1 ? '' : 's'}`).join(' · ')}
           </p>
+          <div role="radiogroup" aria-label="Card view" className="flex shrink-0 gap-0.5 self-center rounded-lg bg-slate-800 p-0.5">
+            {([
+              ['images', 'Image view', <FiGrid key="g" />],
+              ['list', 'List view', <FiList key="l" />],
+            ] as const).map(([v, label, icon]) => (
+              <button
+                key={v}
+                role="radio"
+                aria-checked={view === v}
+                aria-label={label}
+                title={label}
+                onClick={() => setView(v)}
+                className={`rounded-md p-1.5 ${view === v ? 'bg-slate-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+              >
+                {icon}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div aria-label="Cost curve" className="flex h-16 items-end gap-1">
@@ -90,46 +131,87 @@ export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLead
         )}
       </div>
 
-      <ul className="min-h-0 flex-1 divide-y divide-slate-800 overflow-y-auto">
-        {entries.length === 0 && <li className="p-4 text-sm text-slate-400">No cards yet. Tap + on a card to add it.</li>}
-        {entries.map(({ card, id, count }) => (
-          <li key={id} className="flex items-center gap-2 px-3 py-1.5">
-            {card ? (
-              <button onClick={() => onOpen(card)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-                <span className="w-6 shrink-0 rounded bg-slate-800 text-center text-sm font-semibold">{card.cost ?? '-'}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm">{card.name}</span>
-                  <span className="flex items-center gap-1.5 text-xs text-slate-500">
-                    <ColorDots colors={card.colors} /> {id}
+      {view === 'images' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          {entries.length === 0 && <p className="text-sm text-slate-400">No cards yet. Tap + on a card to add it.</p>}
+          <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-3">
+            {entries.map(({ card, id, count }) => (
+              <li key={id} className="flex flex-col gap-1">
+                {card ? (
+                  <>
+                    <button onClick={() => onOpen(card)} className="relative" title={`${card.name} (${id})`}>
+                      <CardImage card={card} />
+                      <span className="absolute left-1 top-1 rounded-md bg-black/80 px-1.5 text-sm font-bold text-white">
+                        {count}
+                      </span>
+                    </button>
+                    <div className="flex items-center justify-between">
+                      <button
+                        aria-label={`Remove one ${card.name}`}
+                        onClick={() => onChange(card, -1)}
+                        className="h-7 w-7 rounded-full bg-slate-800 hover:bg-slate-700"
+                      >
+                        −
+                      </button>
+                      <button
+                        aria-label={`Add one ${card.name}`}
+                        onClick={() => onChange(card, 1)}
+                        disabled={count >= maxCopies(id)}
+                        className="h-7 w-7 rounded-full bg-slate-800 hover:bg-slate-700 disabled:opacity-40"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <span className="text-xs text-red-300">Unknown card {id}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <ul className="min-h-0 flex-1 divide-y divide-slate-800 overflow-y-auto">
+          {entries.length === 0 && <li className="p-4 text-sm text-slate-400">No cards yet. Tap + on a card to add it.</li>}
+          {entries.map(({ card, id, count }) => (
+            <li key={id} className="flex items-center gap-2 px-3 py-1.5">
+              {card ? (
+                <button onClick={() => onOpen(card)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                  <span className="w-6 shrink-0 rounded bg-slate-800 text-center text-sm font-semibold">{card.cost ?? '-'}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm">{card.name}</span>
+                    <span className="flex items-center gap-1.5 text-xs text-slate-500">
+                      <ColorDots colors={card.colors} /> {id}
+                    </span>
                   </span>
-                </span>
-              </button>
-            ) : (
-              <span className="flex-1 text-sm text-red-300">Unknown card {id}</span>
-            )}
-            {card && (
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  aria-label={`Remove one ${card.name}`}
-                  onClick={() => onChange(card, -1)}
-                  className="h-8 w-8 rounded-full bg-slate-800 text-lg hover:bg-slate-700"
-                >
-                  −
                 </button>
-                <span className="w-5 text-center font-semibold">{count}</span>
-                <button
-                  aria-label={`Add one ${card.name}`}
-                  onClick={() => onChange(card, 1)}
-                  disabled={count >= maxCopies(id)}
-                  className="h-8 w-8 rounded-full bg-slate-800 text-lg hover:bg-slate-700 disabled:opacity-40"
-                >
-                  +
-                </button>
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
+              ) : (
+                <span className="flex-1 text-sm text-red-300">Unknown card {id}</span>
+              )}
+              {card && (
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    aria-label={`Remove one ${card.name}`}
+                    onClick={() => onChange(card, -1)}
+                    className="h-8 w-8 rounded-full bg-slate-800 text-lg hover:bg-slate-700"
+                  >
+                    −
+                  </button>
+                  <span className="w-5 text-center font-semibold">{count}</span>
+                  <button
+                    aria-label={`Add one ${card.name}`}
+                    onClick={() => onChange(card, 1)}
+                    disabled={count >= maxCopies(id)}
+                    className="h-8 w-8 rounded-full bg-slate-800 text-lg hover:bg-slate-700 disabled:opacity-40"
+                  >
+                    +
+                  </button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   )
 }
