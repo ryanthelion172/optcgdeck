@@ -105,6 +105,10 @@ accounts are built, every deck uses an owner key, and no names or emails are sto
 When the app is deployed later, point `DATABASE_URL` at a hosted Postgres (for example Neon)
 and run steps 2 and 3 against it. No code changes are needed.
 
+The frontend uses real URLs for its screens (`/decks`, `/decks/<id>`), so whatever serves the
+built `frontend/dist` must answer unknown paths with `index.html` (the usual "SPA fallback"),
+or refreshing a deck's page gives a 404. `vite dev` and `vite preview` already do this.
+
 When the tables change later, a new migration goes in `backend/migrations/versions/` and the
 same `python -m alembic upgrade head` command applies it.
 

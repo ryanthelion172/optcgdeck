@@ -99,15 +99,11 @@ export interface ScanResult {
   raw?: unknown
 }
 
-/** 'deck': a photo of many cards laid out. 'single': a photo of one card, which can fill the frame. */
-export type ScanMode = 'deck' | 'single'
-
-/** Sends a photo to the backend, which finds each card and identifies it. */
-export async function scanPhoto(photo: File, mode: ScanMode = 'deck'): Promise<ScanResult> {
+/** Sends a photo to the backend, which finds each card and identifies it. `signal` cancels the upload and scan. */
+export async function scanPhoto(photo: File, signal?: AbortSignal): Promise<ScanResult> {
   const body = new FormData()
   body.append('photo', photo)
-  body.append('mode', mode)
-  const resp = await check(await fetch(`${API_BASE}/api/scan`, { method: 'POST', body }), 'Scan failed')
+  const resp = await check(await fetch(`${API_BASE}/api/scan`, { method: 'POST', body, signal }), 'Scan failed')
   const result: ScanResult = await resp.json()
   // Debugging aid: open the browser console (F12) to see what each step read for each card.
   console.log('Scan result:', result)
