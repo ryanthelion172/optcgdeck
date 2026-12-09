@@ -20,7 +20,8 @@ interface Props {
 }
 
 /** The deck's name, with a button to edit it in place. */
-function DeckName({ name, onRename }: { name: string; onRename: (name: string) => void }) {
+function DeckName({ name, onRename, small = false }: { name: string; onRename: (name: string) => void; small?: boolean }) {
+  const text = small ? 'text-base' : 'text-xl'
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(name)
   const save = () => {
@@ -44,14 +45,14 @@ function DeckName({ name, onRename }: { name: string; onRename: (name: string) =
           onChange={(e) => setDraft(e.target.value)}
           onBlur={save}
           onKeyDown={(e) => e.key === 'Escape' && setEditing(false)}
-          className="w-full rounded-lg bg-slate-800 px-2 py-1 text-xl font-bold focus:outline-none focus:ring-2 focus:ring-red-500"
+          className={`w-full rounded-lg bg-slate-800 px-2 py-1 ${text} font-bold focus:outline-none focus:ring-2 focus:ring-red-500`}
         />
       </form>
     )
   }
   return (
     <div className="flex items-center gap-2">
-      <h2 className="min-w-0 truncate text-xl font-bold" title={name}>
+      <h2 className={`min-w-0 truncate ${text} font-bold`} title={name}>
         {name}
       </h2>
       <button
@@ -199,9 +200,14 @@ export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLead
           {collapsed ? <FiChevronRight aria-hidden /> : <FiChevronLeft aria-hidden />}
         </button>
         {collapsed && (
-          <span className="min-w-0 truncate font-semibold">
-            {deck.name} <span className="font-normal text-slate-400">· {size}/{DECK_SIZE}</span>
-          </span>
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="min-w-0">
+              <DeckName key={deck.id} name={deck.name} onRename={onRename} small />
+            </div>
+            <span className="shrink-0 text-slate-400">
+              {size}/{DECK_SIZE}
+            </span>
+          </div>
         )}
         <div className="flex-1" />
         <div role="radiogroup" aria-label="Card view" className="flex shrink-0 gap-0.5 self-center rounded-lg bg-slate-800 p-0.5">
