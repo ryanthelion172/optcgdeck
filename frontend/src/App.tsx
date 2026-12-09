@@ -104,11 +104,12 @@ export default function App() {
       </p>
     )
   }
-  const openNew = (d: Deck, tab: Tab = 'cards') => {
+  // `adding`: open the card search straight away (an empty deck needs a Leader and cards).
+  const openNew = (d: Deck, adding = false) => {
     setDecks((all) => all && [...all, d])
-    navigate(`/decks/${d.id}`, { state: { tab } })
+    navigate(`/decks/${d.id}`, { state: { adding } })
   }
-  const newByHand = () => openNew(newDeck(nextNewDeckName(decks.map((d) => d.name))))
+  const newByHand = () => openNew(newDeck(nextNewDeckName(decks.map((d) => d.name))), true)
 
   return (
     <>
@@ -164,7 +165,7 @@ export default function App() {
           deckNames={decks.map((d) => d.name)}
           onCreate={(name, leaderId, scanned) => {
             setScanning(false)
-            openNew({ ...newDeck(name), leaderId, cards: scanned }, 'deck')
+            openNew({ ...newDeck(name), leaderId, cards: scanned })
           }}
           onClose={() => setScanning(false)}
         />
@@ -173,7 +174,6 @@ export default function App() {
   )
 }
 
-type Tab = 'cards' | 'deck'
 
 type BuilderProps = {
   cards: Card[]
@@ -190,13 +190,13 @@ function BuilderRoute(props: BuilderProps) {
   const { deckId = '' } = useParams()
   const location = useLocation()
   if (!props.decks.some((d) => d.id === deckId)) return <Navigate to="/decks" replace />
-  const tab: Tab = (location.state as { tab?: Tab } | null)?.tab ?? 'cards'
-  return <Builder key={deckId} deckId={deckId} initialTab={tab} {...props} />
+  const adding = (location.state as { adding?: boolean } | null)?.adding ?? false
+  return <Builder key={deckId} deckId={deckId} startAdding={adding} {...props} />
 }
 
 function Builder({
   deckId: currentId,
-  initialTab,
+  startAdding,
   cards,
   decks,
   setDecks,
@@ -204,7 +204,7 @@ function Builder({
   saveStatus,
   theme,
   onToggleTheme,
-}: BuilderProps & { deckId: string; initialTab: Tab }) {
+}: BuilderProps & { deckId: string; startAdding: boolean }) {
   const navigate = useNavigate()
   const onHome = () => navigate('/')
   const onDeckList = () => navigate('/decks')
@@ -212,7 +212,8 @@ function Builder({
   const [selected, setSelected] = useState<Card | null>(null)
   const [showList, setShowList] = useState(false)
   const [showScan, setShowScan] = useState(false)
-  const [tab, setTab] = useState<Tab>(initialTab)
+  // The card search, shown over the deck while adding cards.
+  const [adding, setAdding] = useState(startAdding)
   const [deleting, setDeleting] = useState(false)
 
   const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards])
@@ -227,14 +228,14 @@ function Builder({
   // render), so quick taps in a row can't overwrite each other.
   const modifyDeck = (id: string, fn: (d: Deck) => Deck) =>
     setDecks((all) => all && all.map((d) => (d.id === id ? fn(d) : d)))
-  const addDeck = (d: Deck, tab: Tab = 'cards') => {
+  const addDeck = (d: Deck, startAdding = false) => {
     setDecks((all) => all && [...all, d])
-    navigate(`/decks/${d.id}`, { state: { tab } })
+    navigate(`/decks/${d.id}`, { state: { adding: startAdding } })
   }
   const change = (card: Card, delta: number) => modifyDeck(deck.id, (d) => changeCount(d, card, delta))
 
   const createDeck = () => {
-    addDeck(newDeck(nextNewDeckName(decks.map((d) => d.name))))
+    addDeck(newDeck(nextNewDeckName(decks.map((d) => d.name))), true)
   }
   const createFromScan = (name: string, leaderId: string | null, scanned: Record<string, number>) => {
     const d = {
@@ -243,7 +244,7 @@ function Builder({
       cards: scanned,
     }
     setShowScan(false)
-    addDeck(d, 'deck')
+    addDeck(d)
   }
   const renameDeck = () => {
     const name = prompt('Deck name', deck.name)?.trim()
@@ -266,7 +267,7 @@ function Builder({
   }
   const pickLeader = () => {
     setFilters({ ...emptyFilters, leaders: true })
-    setTab('cards')
+    setAdding(true)
   }
   const addFromBrowser = (card: Card) => {
     change(card, 1)
@@ -327,8 +328,30 @@ function Builder({
         </div>
       </header>
 
-      <main className="grid min-h-0 flex-1 lg:grid-cols-[1fr_380px]">
-          <div className={`min-h-0 ${tab === 'cards' ? 'flex' : 'hidden'} flex-col lg:flex`}>
+      <main className="flex min-h-0 flex-1 flex-col">
+        <DeckPanel
+          deck={deck}
+          lookup={lookup}
+          problems={problems}
+          onChange={change}
+          onOpen={setSelected}
+          onPickLeader={pickLeader}
+          onAddCard={() => setAdding(true)}
+        />
+      </main>
+
+      {adding && (
+        // Adding cards: the card browser over the deck, until the advanced search replaces it.
+        <div className="fixed inset-0 z-40 flex flex-col bg-slate-950" role="dialog" aria-modal="true" aria-label="Add cards">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+            <h2 className="font-semibold">
+              Add cards to {deck.name} <span className="font-normal text-slate-400">· {size}/{DECK_SIZE}</span>
+            </h2>
+            <Button variant="primary" onClick={() => setAdding(false)}>
+              Done
+            </Button>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col">
             <CardBrowser
               cards={cards}
               sets={sets}
@@ -340,29 +363,8 @@ function Builder({
               onOpen={setSelected}
             />
           </div>
-          <div className={`min-h-0 ${tab === 'deck' ? 'flex' : 'hidden'} flex-col border-slate-800 lg:flex lg:border-l`}>
-            <DeckPanel
-              deck={deck}
-              lookup={lookup}
-              problems={problems}
-              onChange={change}
-              onOpen={setSelected}
-              onPickLeader={pickLeader}
-            />
-          </div>
-      </main>
-
-      <nav className="grid grid-cols-2 border-t border-slate-800 pb-[env(safe-area-inset-bottom)] lg:hidden">
-        {(['cards', 'deck'] as const).map((t) => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            className={`py-3 text-sm font-medium ${tab === t ? 'text-red-400' : 'text-slate-400'}`}
-          >
-            {t === 'cards' ? 'Cards' : `Deck ${size}/${DECK_SIZE}`}
-          </button>
-        ))}
-      </nav>
+        </div>
+      )}
 
       {selected && (
         <CardDetail

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { FiGrid, FiList } from 'react-icons/fi'
+import { FiGrid, FiList, FiPlus } from 'react-icons/fi'
 import type { Card, Deck } from '../types'
 import { costCurve, countByCategory, DECK_SIZE, deckSize, maxCopies, type CardLookup, type Problem } from '../lib/deck'
 import { CardImage } from './CardImage'
@@ -12,6 +12,8 @@ interface Props {
   onChange: (card: Card, delta: number) => void
   onOpen: (card: Card) => void
   onPickLeader: () => void
+  /** Open the card search to add cards. */
+  onAddCard: () => void
 }
 
 const ORDER = ['Character', 'Event', 'Stage']
@@ -28,7 +30,7 @@ function initialView(): View {
   }
 }
 
-export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLeader }: Props) {
+export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLeader, onAddCard }: Props) {
   const leader = deck.leaderId ? lookup(deck.leaderId) : undefined
   const size = deckSize(deck)
   const curve = costCurve(deck, lookup)
@@ -54,8 +56,8 @@ export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLead
     })
 
   return (
-    <section className="flex min-h-0 flex-col">
-      <div className="space-y-3 border-b border-slate-800 p-3">
+    <section className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+      <div className="shrink-0 space-y-3 border-b border-slate-800 p-3 lg:w-80 lg:overflow-y-auto lg:border-b-0 lg:border-r">
         {leader ? (
           <div className="flex items-center gap-2 rounded-xl bg-slate-900 p-2">
             <button onClick={() => onOpen(leader)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
@@ -131,10 +133,19 @@ export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLead
         )}
       </div>
 
+      <div className="flex min-h-0 flex-1 flex-col lg:overflow-y-auto">
+      <div className="flex justify-end px-3 pt-3">
+        <button
+          onClick={onAddCard}
+          className="flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-2 text-sm font-medium text-white hover:bg-red-500"
+        >
+          <FiPlus aria-hidden /> Add card
+        </button>
+      </div>
       {view === 'images' ? (
-        <div className="min-h-0 flex-1 overflow-y-auto p-3">
-          {entries.length === 0 && <p className="text-sm text-slate-400">No cards yet. Tap + on a card to add it.</p>}
-          <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-3">
+        <div className="p-3">
+          {entries.length === 0 && <p className="text-sm text-slate-400">No cards yet. Use Add card to find some.</p>}
+          <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8">
             {entries.map(({ card, id, count }) => (
               <li key={id} className="flex flex-col gap-1">
                 {card ? (
@@ -171,8 +182,8 @@ export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLead
           </ul>
         </div>
       ) : (
-        <ul className="min-h-0 flex-1 divide-y divide-slate-800 overflow-y-auto">
-          {entries.length === 0 && <li className="p-4 text-sm text-slate-400">No cards yet. Tap + on a card to add it.</li>}
+        <ul className="divide-y divide-slate-800">
+          {entries.length === 0 && <li className="p-4 text-sm text-slate-400">No cards yet. Use Add card to find some.</li>}
           {entries.map(({ card, id, count }) => (
             <li key={id} className="flex items-center gap-2 px-3 py-1.5">
               {card ? (
@@ -212,6 +223,7 @@ export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLead
           ))}
         </ul>
       )}
+      </div>
     </section>
   )
 }
