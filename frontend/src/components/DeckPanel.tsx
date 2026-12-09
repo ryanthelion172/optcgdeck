@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { FiGrid, FiList, FiPlus } from 'react-icons/fi'
+import { FiEdit, FiGrid, FiList, FiPlus, FiShare } from 'react-icons/fi'
 import type { Card, Deck } from '../types'
 import { costCurve, countByCategory, DECK_SIZE, deckSize, maxCopies, type CardLookup, type Problem } from '../lib/deck'
 import { CardImage } from './CardImage'
@@ -14,6 +14,59 @@ interface Props {
   onPickLeader: () => void
   /** Open the card search to add cards. */
   onAddCard: () => void
+  onRename: (name: string) => void
+  /** Show the decklist to copy and share. */
+  onExport: () => void
+}
+
+/** The deck's name, with a button to edit it in place. */
+function DeckName({ name, onRename }: { name: string; onRename: (name: string) => void }) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(name)
+  const save = () => {
+    const next = draft.trim().slice(0, 100)
+    if (next && next !== name) onRename(next)
+    setEditing(false)
+  }
+  if (editing) {
+    return (
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          save()
+        }}
+      >
+        <input
+          autoFocus
+          aria-label="Deck name"
+          value={draft}
+          maxLength={100}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={save}
+          onKeyDown={(e) => e.key === 'Escape' && setEditing(false)}
+          className="w-full rounded-lg bg-slate-800 px-2 py-1 text-xl font-bold focus:outline-none focus:ring-2 focus:ring-red-500"
+        />
+      </form>
+    )
+  }
+  return (
+    <div className="flex items-center gap-2">
+      <h2 className="min-w-0 truncate text-xl font-bold" title={name}>
+        {name}
+      </h2>
+      <button
+        onClick={() => {
+          setDraft(name)
+          setEditing(true)
+        }}
+        aria-label="Rename deck"
+        title="Rename deck"
+        className="shrink-0 rounded-md p-1.5 text-lg text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+      >
+        <FiEdit aria-hidden />
+      </button>
+    </div>
+  )
 }
 
 const ORDER = ['Character', 'Event', 'Stage']
@@ -30,7 +83,7 @@ function initialView(): View {
   }
 }
 
-export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLeader, onAddCard }: Props) {
+export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLeader, onAddCard, onRename, onExport }: Props) {
   const leader = deck.leaderId ? lookup(deck.leaderId) : undefined
   const size = deckSize(deck)
   const curve = costCurve(deck, lookup)
@@ -58,6 +111,7 @@ export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLead
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
       <div className="shrink-0 space-y-3 border-b border-slate-800 p-3 lg:w-80 lg:overflow-y-auto lg:border-b-0 lg:border-r">
+        <DeckName key={deck.id} name={deck.name} onRename={onRename} />
         {leader ? (
           <div className="flex items-center gap-2 rounded-xl bg-slate-900 p-2">
             <button onClick={() => onOpen(leader)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
@@ -120,6 +174,13 @@ export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLead
             </div>
           ))}
         </div>
+
+        <button
+          onClick={onExport}
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-800 py-2 text-sm font-medium hover:bg-slate-700"
+        >
+          <FiShare aria-hidden /> Export decklist
+        </button>
 
         {problems.length > 0 ? (
           <ul className="space-y-1 text-xs text-amber-300">

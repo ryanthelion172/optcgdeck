@@ -246,10 +246,6 @@ function Builder({
     setShowScan(false)
     addDeck(d)
   }
-  const renameDeck = () => {
-    const name = prompt('Deck name', deck.name)?.trim()
-    if (name) modifyDeck(deck.id, (d) => ({ ...d, name: name.slice(0, 100) }))
-  }
   const deleteDeck = async () => {
     if (!confirm(`Delete "${deck.name}"?`)) return
     const id = deck.id
@@ -315,7 +311,6 @@ function Builder({
         </button>
         <div className="flex flex-wrap gap-1.5">
           <Button onClick={createDeck} title="New deck">New</Button>
-          <Button onClick={renameDeck} title="Rename deck">Rename</Button>
           <Button onClick={() => setShowList(true)} title="Import or export a decklist">
             Decklist
           </Button>
@@ -337,6 +332,8 @@ function Builder({
           onOpen={setSelected}
           onPickLeader={pickLeader}
           onAddCard={() => setAdding(true)}
+          onRename={(name) => modifyDeck(deck.id, (d) => ({ ...d, name }))}
+          onExport={() => setShowList(true)}
         />
       </main>
 
