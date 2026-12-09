@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import { FiEdit, FiGrid, FiList, FiPlus, FiShare } from 'react-icons/fi'
-import { TbLayoutSidebarLeftCollapse, TbLayoutSidebarLeftExpand } from 'react-icons/tb'
+import { FiChevronLeft, FiChevronRight, FiEdit, FiGrid, FiList, FiPlus, FiShare } from 'react-icons/fi'
 import type { Card, Deck } from '../types'
 import { costCurve, countByCategory, DECK_SIZE, deckSize, maxCopies, type CardLookup, type Problem } from '../lib/deck'
 import { CardImage } from './CardImage'
@@ -197,7 +196,7 @@ export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLead
           title={collapsed ? 'Show deck info' : 'Hide deck info'}
           className="rounded-lg bg-slate-800 p-2 text-xl text-slate-300 hover:bg-slate-700"
         >
-          {collapsed ? <TbLayoutSidebarLeftExpand aria-hidden /> : <TbLayoutSidebarLeftCollapse aria-hidden />}
+          {collapsed ? <FiChevronRight aria-hidden /> : <FiChevronLeft aria-hidden />}
         </button>
         {collapsed && (
           <span className="min-w-0 truncate font-semibold">
