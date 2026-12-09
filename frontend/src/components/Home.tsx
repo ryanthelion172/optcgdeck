@@ -25,14 +25,14 @@ function ChoiceScreen({ choices, onBack }: { choices: [Choice, Choice]; onBack?:
       <h1 className="text-2xl font-bold tracking-tight">
         <span className="text-red-500">OPTCG</span> Decks
       </h1>
-      <div className="flex gap-6 sm:gap-16">
+      <div className="flex gap-6 sm:gap-12 lg:gap-20">
         {choices.map((c) => (
           <button
             key={c.label}
             onClick={c.onClick}
-            className="flex aspect-square w-36 flex-col items-center justify-center gap-3 rounded-2xl border-2 border-slate-600 bg-slate-800 text-lg font-semibold hover:border-slate-400 hover:bg-slate-700 sm:w-44"
+            className="flex aspect-square w-40 flex-col items-center justify-center gap-4 rounded-3xl border-2 border-slate-600 bg-slate-800 text-lg font-semibold hover:border-slate-400 hover:bg-slate-700 sm:w-60 sm:text-xl lg:w-72 lg:text-2xl"
           >
-            <span className="flex h-12 items-center text-4xl" aria-hidden>
+            <span className="flex h-14 items-center text-5xl sm:h-20 sm:text-6xl lg:h-24 lg:text-7xl" aria-hidden>
               {c.icon}
             </span>
             {c.label}
@@ -49,7 +49,7 @@ export function HomeScreen({ onEditDecks, onNewDeck }: { onEditDecks: () => void
     <ChoiceScreen
       choices={[
         { label: 'Edit deck', icon: <SlPencil />, onClick: onEditDecks },
-        { label: 'New deck', icon: <FiPlus className="text-5xl" />, onClick: onNewDeck },
+        { label: 'New deck', icon: <FiPlus className="scale-125" />, onClick: onNewDeck },
       ]}
     />
   )
