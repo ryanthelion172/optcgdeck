@@ -1,10 +1,11 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { FaCamera, FaMagnifyingGlass } from 'react-icons/fa6'
-import { FiPlus } from 'react-icons/fi'
+import { FiCopy, FiEdit, FiMoreVertical, FiPlus, FiTrash2 } from 'react-icons/fi'
 import { SlPencil } from 'react-icons/sl'
 import type { Card, Deck } from '../types'
 import { deckSize, DECK_SIZE, type CardLookup } from '../lib/deck'
 import { CardImage } from './CardImage'
+import { Button, Modal } from './ui'
 
 type Choice = { label: string; icon: ReactNode; onClick: () => void }
 
@@ -75,6 +76,122 @@ export function NewDeckScreen({
   )
 }
 
+/** The ⋮ button on a deck tile and its menu. */
+function DeckMenu({ name, onClone, onRename, onDelete }: { name: string; onClone: () => void; onRename: () => void; onDelete: () => void }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !ref.current?.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', close)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', close)
+    }
+  }, [open])
+  const item = (label: string, icon: ReactNode, action: () => void, danger = false) => (
+    <button
+      role="menuitem"
+      onClick={() => {
+        setOpen(false)
+        action()
+      }}
+      className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-slate-700 ${danger ? 'text-red-400' : ''}`}
+    >
+      {icon}
+      {label}
+    </button>
+  )
+  return (
+    <div ref={ref} className="absolute right-1.5 top-1.5">
+      <button
+        onClick={() => setOpen(!open)}
+        aria-label={`Options for ${name}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-lg text-white hover:bg-black/90"
+      >
+        <FiMoreVertical aria-hidden />
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 z-10 mt-1 w-40 overflow-hidden rounded-lg border border-slate-700 bg-slate-800 py-1 shadow-xl">
+          {item('Clone', <FiCopy aria-hidden />, onClone)}
+          {item('Rename', <FiEdit aria-hidden />, onRename)}
+          {item('Delete', <FiTrash2 aria-hidden />, onDelete, true)}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function RenameDialog({ name, onSave, onClose }: { name: string; onSave: (name: string) => void; onClose: () => void }) {
+  const [draft, setDraft] = useState(name)
+  const save = () => {
+    const next = draft.trim().slice(0, 100)
+    if (next) onSave(next)
+    onClose()
+  }
+  return (
+    <Modal title="Rename deck" onClose={onClose}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          save()
+        }}
+        className="flex flex-col gap-3"
+      >
+        <input
+          autoFocus
+          aria-label="Deck name"
+          value={draft}
+          maxLength={100}
+          onChange={(e) => setDraft(e.target.value)}
+          className="rounded-lg bg-slate-800 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-red-500"
+        />
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit">
+            Save
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function DeleteDialog({ name, onDelete, onClose }: { name: string; onDelete: () => Promise<void>; onClose: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const confirm = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      await onDelete()
+      onClose()
+    } catch (e) {
+      setError(`${(e as Error).message}. The deck was not deleted.`)
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal title="Delete deck" onClose={onClose}>
+      <p className="text-sm">
+        Delete <b>{name}</b>? This can't be undone.
+      </p>
+      {error && <p className="mt-2 text-sm text-red-300">{error}</p>}
+      <div className="mt-4 flex justify-end gap-2">
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="danger" onClick={() => void confirm()} disabled={busy}>
+          {busy ? 'Deleting…' : 'Delete'}
+        </Button>
+      </div>
+    </Modal>
+  )
+}
+
 /** Every saved deck, to pick one to edit. */
 export function DeckList({
   decks,
@@ -82,13 +199,22 @@ export function DeckList({
   onOpen,
   onBack,
   onNew,
+  onClone,
+  onRename,
+  onDelete,
 }: {
   decks: Deck[]
   lookup: CardLookup
   onOpen: (id: string) => void
   onBack: () => void
   onNew: () => void
+  onClone: (deck: Deck) => void
+  onRename: (id: string, name: string) => void
+  /** Rejects if the deck couldn't be deleted. */
+  onDelete: (id: string) => Promise<void>
 }) {
+  const [renaming, setRenaming] = useState<Deck | null>(null)
+  const [deleting, setDeleting] = useState<Deck | null>(null)
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-3 border-b border-slate-800 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
@@ -110,7 +236,7 @@ export function DeckList({
             {decks.map((d) => {
               const leader: Card | undefined = d.leaderId ? lookup(d.leaderId) : undefined
               return (
-                <li key={d.id}>
+                <li key={d.id} className="relative">
                   <button
                     onClick={() => onOpen(d.id)}
                     title={`${d.name}: ${leader?.name ?? 'no Leader yet'}, ${deckSize(d)}/${DECK_SIZE} cards`}
@@ -125,12 +251,22 @@ export function DeckList({
                     )}
                     <span className="block truncate px-2 py-2 text-center text-sm font-semibold">{d.name}</span>
                   </button>
+                  <DeckMenu
+                    name={d.name}
+                    onClone={() => onClone(d)}
+                    onRename={() => setRenaming(d)}
+                    onDelete={() => setDeleting(d)}
+                  />
                 </li>
               )
             })}
           </ul>
         )}
       </div>
+      {renaming && (
+        <RenameDialog name={renaming.name} onSave={(name) => onRename(renaming.id, name)} onClose={() => setRenaming(null)} />
+      )}
+      {deleting && <DeleteDialog name={deleting.name} onDelete={() => onDelete(deleting.id)} onClose={() => setDeleting(null)} />}
     </div>
   )
 }

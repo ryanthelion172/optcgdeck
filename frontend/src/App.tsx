@@ -109,6 +109,18 @@ export default function App() {
     setDecks((all) => all && [...all, d])
     navigate(`/decks/${d.id}`, { state: { adding } })
   }
+  /** A copy of a deck, placed right after it in the list, named "<name> (copy)" (or "(copy 2)" and so on). */
+  const cloneDeck = (source: Deck) => {
+    const names = new Set(decks.map((d) => d.name))
+    let name = `${source.name} (copy)`
+    for (let n = 2; names.has(name); n++) name = `${source.name} (copy ${n})`
+    const copy: Deck = { ...newDeck(name.slice(0, 100)), leaderId: source.leaderId, cards: { ...source.cards } }
+    setDecks((all) => {
+      if (!all) return all
+      const i = all.findIndex((d) => d.id === source.id)
+      return [...all.slice(0, i + 1), copy, ...all.slice(i + 1)]
+    })
+  }
   const newByHand = () => openNew(newDeck(nextNewDeckName(decks.map((d) => d.name))), true)
 
   return (
@@ -139,6 +151,12 @@ export default function App() {
               onOpen={(id) => navigate(`/decks/${id}`)}
               onBack={() => navigate('/')}
               onNew={() => navigate('/new')}
+              onClone={cloneDeck}
+              onRename={(id, name) => setDecks((all) => all && all.map((d) => (d.id === id ? { ...d, name } : d)))}
+              onDelete={async (id) => {
+                await saver.delete(id)
+                setDecks((all) => all && all.filter((d) => d.id !== id))
+              }}
             />
           }
         />
