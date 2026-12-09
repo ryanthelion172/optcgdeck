@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { FiEdit, FiGrid, FiList, FiPlus, FiShare } from 'react-icons/fi'
+import { TbLayoutSidebarLeftCollapse, TbLayoutSidebarLeftExpand } from 'react-icons/tb'
 import type { Card, Deck } from '../types'
 import { costCurve, countByCategory, DECK_SIZE, deckSize, maxCopies, type CardLookup, type Problem } from '../lib/deck'
 import { CardImage } from './CardImage'
@@ -73,13 +74,21 @@ const ORDER = ['Character', 'Event', 'Stage']
 
 type View = 'images' | 'list'
 const VIEW_KEY = 'deckView'
+const COLLAPSED_KEY = 'deckInfoCollapsed'
 
-/** The deck's card view, images unless the user last picked the list. */
-function initialView(): View {
+/** Settings remembered on the device. Storage can be blocked (private mode); then they just aren't kept. */
+function load(key: string): string | null {
   try {
-    return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'images'
+    return localStorage.getItem(key)
   } catch {
-    return 'images'
+    return null
+  }
+}
+function store(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Not remembered.
   }
 }
 
@@ -89,14 +98,17 @@ export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLead
   const curve = costCurve(deck, lookup)
   const peak = Math.max(1, ...curve)
   const byCat = countByCategory(deck, lookup)
-  const [view, setViewState] = useState<View>(initialView)
+  // The card view: images unless the user last picked the list.
+  const [view, setViewState] = useState<View>(() => (load(VIEW_KEY) === 'list' ? 'list' : 'images'))
   const setView = (v: View) => {
     setViewState(v)
-    try {
-      localStorage.setItem(VIEW_KEY, v)
-    } catch {
-      // Storage blocked: the choice just isn't remembered.
-    }
+    store(VIEW_KEY, v)
+  }
+  // Hide the deck info so the cards fill the page.
+  const [collapsed, setCollapsedState] = useState(() => load(COLLAPSED_KEY) === '1')
+  const setCollapsed = (c: boolean) => {
+    setCollapsedState(c)
+    store(COLLAPSED_KEY, c ? '1' : '0')
   }
 
   const entries = Object.entries(deck.cards)
@@ -110,7 +122,7 @@ export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLead
 
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-      <div className="shrink-0 space-y-3 border-b border-slate-800 p-3 lg:w-80 lg:overflow-y-auto lg:border-b-0 lg:border-r">
+      <div hidden={collapsed} className="shrink-0 space-y-3 border-b border-slate-800 p-3 lg:w-80 lg:overflow-y-auto lg:border-b-0 lg:border-r">
         <DeckName key={deck.id} name={deck.name} onRename={onRename} />
         {leader ? (
           <div className="flex items-center gap-2 rounded-xl bg-slate-900 p-2">
@@ -142,27 +154,9 @@ export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLead
             {size}
             <span className="text-base font-normal text-slate-400">/{DECK_SIZE}</span>
           </p>
-          <p className="flex-1 px-2 text-right text-xs text-slate-400">
+          <p className="flex-1 pl-2 text-right text-xs text-slate-400">
             {ORDER.filter((c) => byCat[c]).map((c) => `${byCat[c]} ${c}${byCat[c] === 1 ? '' : 's'}`).join(' · ')}
           </p>
-          <div role="radiogroup" aria-label="Card view" className="flex shrink-0 gap-0.5 self-center rounded-lg bg-slate-800 p-0.5">
-            {([
-              ['images', 'Image view', <FiGrid key="g" />],
-              ['list', 'List view', <FiList key="l" />],
-            ] as const).map(([v, label, icon]) => (
-              <button
-                key={v}
-                role="radio"
-                aria-checked={view === v}
-                aria-label={label}
-                title={label}
-                onClick={() => setView(v)}
-                className={`rounded-md p-1.5 ${view === v ? 'bg-slate-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
-              >
-                {icon}
-              </button>
-            ))}
-          </div>
         </div>
 
         <div aria-label="Cost curve" className="flex h-16 items-end gap-1">
@@ -195,7 +189,40 @@ export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLead
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col lg:overflow-y-auto">
-      <div className="flex justify-end px-3 pt-3">
+      <div className="flex items-center gap-2 px-3 pt-3">
+        <button
+          onClick={() => setCollapsed(!collapsed)}
+          aria-label={collapsed ? 'Show deck info' : 'Hide deck info'}
+          aria-expanded={!collapsed}
+          title={collapsed ? 'Show deck info' : 'Hide deck info'}
+          className="rounded-lg bg-slate-800 p-2 text-xl text-slate-300 hover:bg-slate-700"
+        >
+          {collapsed ? <TbLayoutSidebarLeftExpand aria-hidden /> : <TbLayoutSidebarLeftCollapse aria-hidden />}
+        </button>
+        {collapsed && (
+          <span className="min-w-0 truncate font-semibold">
+            {deck.name} <span className="font-normal text-slate-400">· {size}/{DECK_SIZE}</span>
+          </span>
+        )}
+        <div className="flex-1" />
+        <div role="radiogroup" aria-label="Card view" className="flex shrink-0 gap-0.5 self-center rounded-lg bg-slate-800 p-0.5">
+          {([
+            ['images', 'Image view', <FiGrid key="g" />],
+            ['list', 'List view', <FiList key="l" />],
+          ] as const).map(([v, label, icon]) => (
+            <button
+              key={v}
+              role="radio"
+              aria-checked={view === v}
+              aria-label={label}
+              title={label}
+              onClick={() => setView(v)}
+              className={`rounded-md p-1.5 ${view === v ? 'bg-slate-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+            >
+              {icon}
+            </button>
+          ))}
+        </div>
         <button
           onClick={onAddCard}
           className="flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-2 text-sm font-medium text-white hover:bg-red-500"
