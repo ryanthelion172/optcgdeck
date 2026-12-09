@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { FaCamera, FaMagnifyingGlass } from 'react-icons/fa6'
-import { FiCopy, FiEdit, FiMoreVertical, FiPlus, FiTrash2 } from 'react-icons/fi'
+import { FiCopy, FiEdit, FiMoreVertical, FiPlus, FiShare, FiTrash2 } from 'react-icons/fi'
 import { SlPencil } from 'react-icons/sl'
 import type { Card, Deck } from '../types'
-import { deckSize, DECK_SIZE, type CardLookup } from '../lib/deck'
+import { deckSize, DECK_SIZE, exportDecklist, type CardLookup } from '../lib/deck'
 import { CardImage } from './CardImage'
 import { Button, Modal } from './ui'
 
@@ -77,7 +77,19 @@ export function NewDeckScreen({
 }
 
 /** The ⋮ button on a deck tile and its menu. */
-function DeckMenu({ name, onClone, onRename, onDelete }: { name: string; onClone: () => void; onRename: () => void; onDelete: () => void }) {
+function DeckMenu({
+  name,
+  onClone,
+  onRename,
+  onExport,
+  onDelete,
+}: {
+  name: string
+  onClone: () => void
+  onRename: () => void
+  onExport: () => void
+  onDelete: () => void
+}) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -117,9 +129,11 @@ function DeckMenu({ name, onClone, onRename, onDelete }: { name: string; onClone
         <FiMoreVertical aria-hidden />
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 z-10 mt-1 w-40 overflow-hidden rounded-lg border border-slate-700 bg-slate-800 py-1 shadow-xl">
+        <div role="menu" className="absolute right-0 z-10 mt-1 w-44 overflow-hidden rounded-lg border border-slate-700 bg-slate-800 py-1 shadow-xl">
           {item('Clone', <FiCopy aria-hidden />, onClone)}
           {item('Rename', <FiEdit aria-hidden />, onRename)}
+          {item('Export decklist', <FiShare aria-hidden />, onExport)}
+          {/* TODO(folders): add "Move to folder" here when folders come to the app (backend: PR 17). */}
           {item('Delete', <FiTrash2 aria-hidden />, onDelete, true)}
         </div>
       )}
@@ -158,6 +172,40 @@ function RenameDialog({ name, onSave, onClose }: { name: string; onSave: (name: 
           </Button>
         </div>
       </form>
+    </Modal>
+  )
+}
+
+/** A deck's decklist, to copy and share. */
+function ExportDialog({ deck, lookup, onClose }: { deck: Deck; lookup: CardLookup; onClose: () => void }) {
+  const text = exportDecklist(deck, lookup)
+  const [note, setNote] = useState('')
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setNote('Copied to clipboard.')
+    } catch {
+      setNote('Could not copy. Select the text and copy it manually.')
+    }
+  }
+  return (
+    <Modal title={`Decklist: ${deck.name}`} onClose={onClose}>
+      <textarea
+        readOnly
+        value={text}
+        rows={12}
+        spellCheck={false}
+        aria-label="Decklist"
+        onFocus={(e) => e.target.select()}
+        className="w-full rounded-lg bg-slate-800 p-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+      />
+      {note && <p className="mt-2 text-sm text-slate-300">{note}</p>}
+      <div className="mt-3 flex justify-end gap-2">
+        <Button onClick={onClose}>Close</Button>
+        <Button variant="primary" onClick={() => void copy()}>
+          Copy decklist
+        </Button>
+      </div>
     </Modal>
   )
 }
@@ -215,6 +263,7 @@ export function DeckList({
 }) {
   const [renaming, setRenaming] = useState<Deck | null>(null)
   const [deleting, setDeleting] = useState<Deck | null>(null)
+  const [exporting, setExporting] = useState<Deck | null>(null)
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-3 border-b border-slate-800 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
@@ -255,6 +304,7 @@ export function DeckList({
                     name={d.name}
                     onClone={() => onClone(d)}
                     onRename={() => setRenaming(d)}
+                    onExport={() => setExporting(d)}
                     onDelete={() => setDeleting(d)}
                   />
                 </li>
@@ -266,6 +316,7 @@ export function DeckList({
       {renaming && (
         <RenameDialog name={renaming.name} onSave={(name) => onRename(renaming.id, name)} onClose={() => setRenaming(null)} />
       )}
+      {exporting && <ExportDialog deck={exporting} lookup={lookup} onClose={() => setExporting(null)} />}
       {deleting && <DeleteDialog name={deleting.name} onDelete={() => onDelete(deleting.id)} onClose={() => setDeleting(null)} />}
     </div>
   )
