@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Card } from '../types'
-import { scanPhoto, type ScanMode, type ScanResult } from '../lib/api'
+import { scanPhoto, type ScanResult } from '../lib/api'
 import { defaultDeckName, maxCopies, type CardLookup } from '../lib/deck'
 import { CardImage } from './CardImage'
 import { CardSearch } from './CardSearch'
@@ -20,7 +20,6 @@ interface Props {
 type Row = { card: Card; count: number; confidence: string; via: string[]; printing?: string }
 
 export function ScanModal({ cards, lookup, deckNames, onCreate, onClose }: Props) {
-  const [mode, setMode] = useState<ScanMode>('deck')
   const [photo, setPhoto] = useState<File | null>(null)
   const [preview, setPreview] = useState('')
   const [busy, setBusy] = useState(false)
@@ -44,23 +43,33 @@ export function ScanModal({ cards, lookup, deckNames, onCreate, onClose }: Props
     return () => URL.revokeObjectURL(url)
   }, [photo])
 
-  const pick = (file: File | undefined) => {
-    if (!file) return
+  // Aborts the scan in progress, if any.
+  const abort = useRef<AbortController | null>(null)
+
+  /** Drop the photo and stop any scan of it, back to picking a photo. */
+  const reset = () => {
     scanId.current++
+    abort.current?.abort()
+    abort.current = null
     setBusy(false)
-    setPhoto(file)
+    setPhoto(null)
+    setPreview('')
     setResult(null)
     setRows([])
     setError('')
   }
 
-  const scan = async () => {
-    if (!photo) return
-    const id = ++scanId.current
+  /** Picking a photo scans it straight away; Cancel backs out. */
+  const pick = async (file: File | undefined) => {
+    if (!file) return
+    reset()
+    setPhoto(file)
+    const id = scanId.current
+    const controller = new AbortController()
+    abort.current = controller
     setBusy(true)
-    setError('')
     try {
-      const res = await scanPhoto(photo, mode)
+      const res = await scanPhoto(file, controller.signal)
       if (id !== scanId.current) return
       const found = res.cards.flatMap((c) => {
         const card = lookup(c.id)
@@ -75,9 +84,14 @@ export function ScanModal({ cards, lookup, deckNames, onCreate, onClose }: Props
     } catch (e) {
       if (id === scanId.current) setError((e as Error).message)
     } finally {
-      if (id === scanId.current) setBusy(false)
+      if (id === scanId.current) {
+        setBusy(false)
+        abort.current = null
+      }
     }
   }
+
+  useEffect(() => () => abort.current?.abort(), [])
 
   const leaderRow = rows.find((r) => r.card.category === 'Leader')
   const mainRows = rows.filter((r) => r.card.category !== 'Leader')
@@ -114,21 +128,6 @@ export function ScanModal({ cards, lookup, deckNames, onCreate, onClose }: Props
     onCreate(name.trim() || defaultDeckName(leaderRow?.card, deckNames), leaderRow?.card.id ?? null, cards)
   }
 
-  const modeButton = (m: ScanMode, label: string) => (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={mode === m}
-      disabled={busy}
-      onClick={() => setMode(m)}
-      className={`rounded-md px-3 py-1.5 text-sm font-medium ${
-        mode === m ? 'bg-slate-600 text-white' : 'text-slate-400 hover:text-slate-200 disabled:opacity-50'
-      }`}
-    >
-      {label}
-    </button>
-  )
-
   const fileButton = (label: string, capture: boolean) => (
     <label className="cursor-pointer rounded-lg bg-slate-800 px-3 py-2 text-sm font-medium hover:bg-slate-700">
       {label}
@@ -137,7 +136,11 @@ export function ScanModal({ cards, lookup, deckNames, onCreate, onClose }: Props
         accept="image/*"
         {...(capture ? { capture: 'environment' as const } : {})}
         className="hidden"
-        onChange={(e) => pick(e.target.files?.[0])}
+        onChange={(e) => {
+          pick(e.target.files?.[0])
+          // Let the same photo be picked again after Cancel.
+          e.target.value = ''
+        }}
       />
     </label>
   )
@@ -146,14 +149,9 @@ export function ScanModal({ cards, lookup, deckNames, onCreate, onClose }: Props
     <Modal title="Create deck from photo" onClose={onClose} large>
       {!result && (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
-          <div role="radiogroup" aria-label="What's in the photo" className="flex w-fit gap-1 rounded-lg bg-slate-800 p-1">
-            {modeButton('deck', 'Whole deck')}
-            {modeButton('single', 'One card')}
-          </div>
           <p className="text-sm text-slate-400">
-            {mode === 'deck'
-              ? 'Lay out one copy of each card, flat and not overlapping, on a plain background that stands out from the cards. Then take or choose a photo. You can set how many copies of each card after the scan.'
-              : 'Take or choose a photo of one card. It can fill most of the photo. You can set how many copies after the scan.'}
+            Lay out one copy of each card, flat and not overlapping, on a plain background that stands out from the
+            cards. Then take or choose a photo. You can set how many copies of each card after the scan.
           </p>
           <div className="flex gap-2">
             {fileButton('Take photo', true)}
@@ -167,9 +165,10 @@ export function ScanModal({ cards, lookup, deckNames, onCreate, onClose }: Props
             </div>
           )}
           {error && <p className="text-sm text-red-300">{error}</p>}
-          <div className="flex justify-end">
-            <Button variant="primary" onClick={scan} disabled={!photo || busy}>
-              {busy ? 'Scanning…' : 'Scan photo'}
+          <div className="flex items-center justify-end gap-3">
+            {busy && <span className="text-sm text-slate-400">Scanning…</span>}
+            <Button onClick={reset} disabled={!photo}>
+              Cancel
             </Button>
           </div>
         </div>
@@ -332,7 +331,7 @@ export function ScanModal({ cards, lookup, deckNames, onCreate, onClose }: Props
             </div>
           </div>
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setResult(null)}>Scan another photo</Button>
+            <Button onClick={reset}>Scan another photo</Button>
             <Button variant="primary" onClick={create} disabled={!leaderRow && total === 0}>
               Create deck
             </Button>

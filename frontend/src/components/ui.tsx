@@ -59,6 +59,7 @@ export function Button({
   disabled,
   className = '',
   title,
+  type = 'button',
 }: {
   children: ReactNode
   onClick?: () => void
@@ -66,6 +67,8 @@ export function Button({
   disabled?: boolean
   className?: string
   title?: string
+  /** 'button' by default, so a Button inside a form never submits it by accident. */
+  type?: 'button' | 'submit'
 }) {
   const styles = {
     primary: 'bg-red-600 hover:bg-red-500 text-white',
@@ -74,6 +77,7 @@ export function Button({
   }[variant]
   return (
     <button
+      type={type}
       title={title}
       disabled={disabled}
       onClick={onClick}
