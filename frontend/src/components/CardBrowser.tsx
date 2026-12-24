@@ -88,7 +88,7 @@ export function CardBrowser({ cards, sets, filters, setFilters, leader, counts, 
                   <CardImage card={card} />
                 </button>
                 {count > 0 && (
-                  <span className="absolute right-1 top-1 min-w-7 rounded-md bg-gray-700/70 px-1.5 text-center text-lg font-bold text-white backdrop-blur-sm">
+                  <span className="absolute right-1 top-1 flex h-9 w-9 items-center justify-center rounded-full bg-gray-700/70 text-xl font-bold text-white backdrop-blur-sm">
                     {isLeaderCard ? 'L' : `${count}`}
                   </span>
                 )}
