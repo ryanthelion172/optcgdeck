@@ -244,15 +244,8 @@ function Builder({
   // render), so quick taps in a row can't overwrite each other.
   const modifyDeck = (id: string, fn: (d: Deck) => Deck) =>
     setDecks((all) => all && all.map((d) => (d.id === id ? fn(d) : d)))
-  const addDeck = (d: Deck, startAdding = false) => {
-    setDecks((all) => all && [...all, d])
-    navigate(`/decks/${d.id}`, { state: { adding: startAdding } })
-  }
   const change = (card: Card, delta: number) => modifyDeck(deck.id, (d) => changeCount(d, card, delta))
 
-  const createDeck = () => {
-    addDeck(newDeck(nextNewDeckName(decks.map((d) => d.name))), true)
-  }
   const pickLeader = () => {
     setFilters({ ...emptyFilters, leaders: true })
     setAdding(true)
@@ -297,16 +290,10 @@ function Builder({
           onClick={onToggleTheme}
           aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
           title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-          className="ml-auto flex h-9 w-9 items-center sm:order-last justify-center rounded-lg bg-slate-800 text-lg hover:bg-slate-700"
+          className="ml-auto flex h-9 w-9 items-center justify-center rounded-lg bg-slate-800 text-lg hover:bg-slate-700"
         >
           {theme === 'dark' ? '☀️' : '🌙'}
         </button>
-        <div className="flex flex-wrap gap-1.5">
-          <Button onClick={createDeck} title="New deck">New</Button>
-          <Button onClick={() => setShowList(true)} title="Import or export a decklist">
-            Decklist
-          </Button>
-        </div>
       </header>
 
       <main className="flex min-h-0 flex-1 flex-col">
