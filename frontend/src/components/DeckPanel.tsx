@@ -245,7 +245,7 @@ export function DeckPanel({ deck, lookup, problems, onChange, onOpen, onPickLead
                   <>
                     <button onClick={() => onOpen(card)} className="relative" title={`${card.name} (${id})`}>
                       <CardImage card={card} />
-                      <span className="absolute right-1 top-1 min-w-7 rounded-md bg-yellow-400 px-1.5 text-center text-lg font-extrabold text-black shadow-md shadow-black/50">
+                      <span className="absolute right-1 top-1 min-w-7 rounded-md bg-gray-700/70 px-1.5 text-center text-lg font-bold text-white backdrop-blur-sm">
                         {count}
                       </span>
                     </button>
