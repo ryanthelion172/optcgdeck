@@ -229,10 +229,8 @@ function Builder({
   const [filters, setFilters] = useState<Filters>(emptyFilters)
   const [selected, setSelected] = useState<Card | null>(null)
   const [showList, setShowList] = useState(false)
-  const [showScan, setShowScan] = useState(false)
   // The card search, shown over the deck while adding cards.
   const [adding, setAdding] = useState(startAdding)
-  const [deleting, setDeleting] = useState(false)
 
   const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards])
   const lookup = useCallback((id: string) => byId.get(id), [byId])
@@ -254,30 +252,6 @@ function Builder({
 
   const createDeck = () => {
     addDeck(newDeck(nextNewDeckName(decks.map((d) => d.name))), true)
-  }
-  const createFromScan = (name: string, leaderId: string | null, scanned: Record<string, number>) => {
-    const d = {
-      ...newDeck(name),
-      leaderId,
-      cards: scanned,
-    }
-    setShowScan(false)
-    addDeck(d)
-  }
-  const deleteDeck = async () => {
-    if (!confirm(`Delete "${deck.name}"?`)) return
-    const id = deck.id
-    setDeleting(true)
-    try {
-      await saver.delete(id)
-    } catch (e) {
-      alert(`${(e as Error).message}. The deck was not deleted.`)
-      return
-    } finally {
-      setDeleting(false)
-    }
-    setDecks((all) => all && all.filter((d) => d.id !== id))
-    onDeckList()
   }
   const pickLeader = () => {
     setFilters({ ...emptyFilters, leaders: true })
@@ -332,12 +306,6 @@ function Builder({
           <Button onClick={() => setShowList(true)} title="Import or export a decklist">
             Decklist
           </Button>
-          <Button variant="danger" onClick={() => void deleteDeck()} title="Delete deck" disabled={deleting}>
-            Delete
-          </Button>
-          <Button variant="primary" onClick={() => setShowScan(true)}>
-            Create deck from photo
-          </Button>
         </div>
       </header>
 
@@ -390,9 +358,6 @@ function Builder({
           onChange={(delta) => change(selected, delta)}
           onClose={() => setSelected(null)}
         />
-      )}
-      {showScan && (
-        <ScanModal cards={cards} lookup={lookup} deckNames={decks.map((d) => d.name)} onCreate={createFromScan} onClose={() => setShowScan(false)} />
       )}
       {showList && (
         <DecklistModal
